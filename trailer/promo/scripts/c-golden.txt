@@ -1,0 +1,8 @@
+# Golden hour over the corn: a long low glide across a field toward the farms.
+0.0 lapscripted
+0.0 hours 15.7
+0.0 timescale 0
+0.1 origin 662.6 675.6
+0.2 drone -60 9 -40 0 2 40
+0.3 dronemove 11 30 5 50 70 1 120
+11.5 end

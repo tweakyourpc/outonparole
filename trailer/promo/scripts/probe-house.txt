@@ -1,0 +1,30 @@
+# probe: positions, walk-in, sit, cursor, feed, focus, front shot
+0.0 lapscripted
+0.1 hours 21
+0.2 timescale 0
+0.3 weather rain
+1.0 origin player
+1.1 origin door
+1.2 teleport 0 10
+1.3 face 3.14159
+2.0 shot p_path
+2.1 walkto 0 1
+8 shot p_door
+8.1 walkto 0 -2
+11 walkto -2.3 -5.8
+15 shot p_inside
+15.1 tap enter
+17 shot p_seated
+17.1 lapcur FilmCraft 1.0
+18.5 shot p_cursor
+18.6 lapopen FilmCraft
+18.7 lapfeed trailer/media/views.mp4 0
+20 shot p_feed
+20.1 lapfocus 1
+22 shot p_focus
+22.1 lapfocus 0
+22.2 laptype 3
+22.3 origin seat
+22.4 drone -1.3 1.35 -1.0 0 1.0 0
+23.5 shot p_front
+24 end

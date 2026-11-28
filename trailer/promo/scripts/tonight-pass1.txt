@@ -1,0 +1,24 @@
+# Tonight, first take: a rainy night. Cash walks up the path, in, and sits at the laptop.
+# This take is a clip in the promo's FilmCraft project; the final take (tonight.txt) adds the apps.
+0.0 lapscripted
+0.0 hours 21.5
+0.0 timescale 0
+0.0 weather rain
+0.2 origin door
+0.3 teleport 0.4 15
+0.3 face 3.14159
+# low and wide in the rain, pushing in on the lit doorway as he walks up
+0.4 drone 7 1.1 21 0 1.6 0
+0.5 dronemove 9.5 2.4 1.5 9 0 1.5 0
+1.0 walkto 0 1 0.5
+10.0 dronefollow 3.2 1.7 0.5 1.3
+# inside, from the same back corner as day one
+12.6 drone 3.6 2.3 -6.6 -0.4 1.1 -1
+12.8 walkto 0 -2 0.5
+15.4 walkto -2.3 -5.8 0.5
+19.4 origin seat
+19.5 drone -1.3 1.35 -1.0 0 1.0 0
+19.8 tap enter
+21.6 dronefree
+23.0 lapcur PhotoCraft 1.0
+25.0 end

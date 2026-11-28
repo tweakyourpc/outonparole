@@ -1,0 +1,14 @@
+# Tornado: the funnel walks across the farmland toward him while the sky goes dark.
+0.0 lapscripted
+0.0 hours 16.0
+0.0 timescale 0
+0.0 weather tornado
+8 shot t8
+13.0 near tornado 170
+13.1 dronefollow 9 1.6 2.0 14
+14 shot t14
+17 shot t17
+19.0 dronefollow 4 1.2 -2.5 10
+21 shot t21
+25 shot t25
+25.5 end

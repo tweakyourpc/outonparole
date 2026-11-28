@@ -1,0 +1,11 @@
+# He steals a combine and drives it straight through the corn, at the camera, then from the side.
+0.0 lapscripted
+0.0 hours 15.7
+0.0 timescale 0
+0.3 near combine 3.5
+0.4 dronefollow 5 1.8 2.5 1.2
+1.2 tap enter
+2.4 move 0 1
+3.0 dronefollow -10 1.3 1.2 0.6
+8.0 dronefollow 2.5 2.2 -7 0.8
+13.0 end

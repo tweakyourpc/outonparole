@@ -1,0 +1,29 @@
+# probe: the uncle's cabinet, each buzz level, the flicker between views and wearing off one level at a time
+0.0 lapscripted
+0.0 hours 14
+0.0 timescale 0
+0.0 weather clear
+0.2 origin door
+0.3 teleport -3.75 -0.85
+0.3 face -1.5708
+1.4 shot b0_cabinet
+1.6 tap enter
+3.6 shot b1_buzzed
+3.8 drink whiskey
+3.9 drink whiskey
+5.8 shot b2_drunk
+6.0 drink edible
+6.1 drink edible
+8.0 shot b3_stoned
+8.2 sober 60
+8.75 shot b4_flicker
+10.2 shot b5_high
+10.4 sober 120
+12.4 shot b6_still
+12.6 sober 60
+14.6 shot b7_buzzed
+14.8 sober 120
+16.8 shot b8_sober
+17.0 tap view
+18.0 shot b9_view_fixed
+18.5 end

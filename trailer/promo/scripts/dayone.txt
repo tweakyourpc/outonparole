@@ -1,0 +1,38 @@
+# Day one: a sunny morning. Cash leaves the road, walks up the path into the house, sits and
+# opens WordCraft. The laptop plays media/s-wordcraft.mp4 from its "open" mark (0.65 s) at 25.6 s,
+# so session time s is game time s - 25.6 + 0.65 (title 30.3, typing to 63.0, saved 64.0).
+0.0 lapscripted
+0.0 hours 11.5
+0.0 timescale 0
+0.0 weather clear
+0.2 origin door
+0.3 teleport 8 15.5
+0.3 face -1.756
+# a crane down from over the road onto the house while he walks
+0.4 drone 15 15 36 0 1 2
+0.5 dronemove 7.5 7 4.5 24 0 1.4 6
+1.0 walkto 0 14 0.58
+6.6 walkto 0 1 0.58
+# behind him up the path
+8.2 dronefollow 4.2 1.9 0.6 1.3
+# inside, from the back corner, as he comes through the door
+15.0 drone 3.6 2.3 -6.6 -0.4 1.1 -1
+15.6 walkto 0 -2 0.58
+17.7 walkto -2.3 -5.8 0.5
+21.8 origin seat
+21.9 drone -1.3 1.35 -1.0 0 1.0 0
+22.2 tap enter
+24.0 dronefree
+24.2 lapcur WordCraft 1.2
+25.6 lapopen WordCraft
+25.6 lapfeed /home/chris/showrig-worker/inputs/oop-promo/media/s-wordcraft.mp4 0.65
+30.3 laptype 32.7
+31.0 lapfocus 1
+37.0 lapfocus 0
+# his face in the screen light, then a slow pull back over his shoulder
+41.0 drone -0.75 1.32 -0.85 0.05 1.15 0.05
+47.0 drone 0.55 1.75 1.6 0 1.0 -0.9
+47.1 dronemove 8 0.35 1.55 0.9 0 1.0 -1.0
+56.0 dronefree
+60.5 lapfocus 1
+67.0 end

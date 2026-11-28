@@ -1,0 +1,39 @@
+# probe: combine, cow, horse, tornado framings
+0.0 lapscripted
+0.0 hours 15.6
+0.0 timescale 0
+0.5 near combine 4
+0.6 shot c_combine_near
+0.7 tap enter
+1.5 move 0 1
+1.6 dronefollow 7 2.6 -2.5 1
+5.0 shot c_combine_drive
+9.0 shot c_combine_drive2
+9.5 move 0 0
+9.6 tap enter
+10.5 dronefree
+11.0 near cow 1.6
+11.2 tap enter
+11.5 hold sprint
+11.6 move 0 1
+12.0 dronefollow 4.5 1.6 2.2 1.2
+15.0 shot c_cow
+15.5 release sprint
+15.6 move 0 0
+16.0 tap enter
+16.5 dronefree
+17.0 near horse 1.6
+17.2 tap enter
+17.5 hold sprint
+17.6 move 0.3 1
+18.0 dronefollow 5 1.4 -2.4 1.2
+21.0 shot c_horse
+21.2 release sprint
+21.3 move 0 0
+21.5 tap enter
+22.0 weather tornado
+34.0 near tornado 110
+34.1 dronefollow 7 2.2 1.5 6
+37.0 shot c_tornado1
+40.0 shot c_tornado2
+41.0 end

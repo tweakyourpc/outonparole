@@ -1,0 +1,9 @@
+# Tornado: the funnel crosses the farmland in front of him while the sky goes dark.
+0.0 lapscripted
+0.0 hours 16.0
+0.0 timescale 0
+0.0 weather tornado
+13.0 near tornado 240
+13.1 dronefollow 7 1.5 1.8 5
+19.0 dronefollow 3 0.9 -2.4 3.5
+26.0 end

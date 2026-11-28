@@ -1,0 +1,12 @@
+# He climbs on a cow and gallops across the pasture, seen from beside him.
+0.0 lapscripted
+0.0 hours 15.7
+0.0 timescale 0
+0.3 near cow 1.6
+0.4 dronefollow 3.5 1.6 2.0 1.1
+1.0 tap enter
+2.0 hold sprint
+2.0 move 0 1
+2.2 dronefollow 1.0 1.3 -4.6 1.1
+7.0 dronefollow 3.8 1.9 -2.2 1.2
+11.0 end

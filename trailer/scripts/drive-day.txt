@@ -1,0 +1,5 @@
+# Late-afternoon drive on autopilot (OOP_AUTO=r) behind the starter car.
+0.1 hours 17
+0.2 timescale 0
+0.6 tap enter
+11 end

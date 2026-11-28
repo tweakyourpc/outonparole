@@ -1,0 +1,6 @@
+# Night rain: wet streets, headlights, autopilot drive.
+0.1 hours 22.5
+0.2 timescale 0
+0.2 weather rain
+0.6 tap enter
+10 end

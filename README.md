@@ -55,12 +55,16 @@ unless `--steer mouse` is given.
 
 The picker also offers weather and clock settings. During play or while paused:
 
-- **F3** cycles clear, overcast, rain and fog, with gradual transitions.
+- **F3** cycles clear, overcast, rain, fog and tornado, with gradual transitions.
 - **F4** cycles 60x, 600x, 6000x, frozen and real-time 1x clock speeds.
 - **[ / ]** shifts the clock backward or forward by one hour, including midnight.
 
 Rain adds falling drops, rain ambience, wet pavement and reduced tyre grip.
-Fog reduces visibility; headlights turn on in rain and fog. These are simulated
+Fog reduces visibility; headlights turn on in rain and fog. Tornado weather
+brings rain and a roaring funnel that touches down a few hundred metres away and
+wanders across the map. It flattens corn, scatters livestock, knocks people down,
+and lifts and throws cars. The minimap and weather panel show its distance and
+direction. These are simulated
 offline presets. They do not fetch current weather observations. Clock freeze
 holds the sun and clock while walking, driving and weather continue normally.
 The native command line also accepts `--weather rain --time-scale 0`.
@@ -104,6 +108,17 @@ raylib 6.2 source goes in `raw/raylib`. The Quaternius packs go in `raw/ual`, `r
 `pack.py` reruns any missing Blender step itself; set `BLENDER` to the Blender binary.
 
 ## controls
+
+In the countryside, F also steals a tractor or combine harvester (a driven combine
+cuts corn) or climbs onto a horse or cow; ride with WASD, Shift to gallop, F to get off.
+
+Your house is beside the starting road. Press F at its desk chair to use the laptop:
+it runs real programs from this computer (Chrome and any AppImage in `~/Applications`)
+on the in-game screen, with your mouse and keyboard passed through. F10 moves in
+close; F12 stands up. Programs start in `~/Documents/Out on Parole`, so files they
+save are real files. Chrome uses its own profile in `~/.local/share/outonparole`.
+Laptop keystrokes are never written to session recordings. This needs Linux with
+Xvfb; programs close when the game quits.
 
 WASD move / drive, mouse aim, LMB shoot, F get in/out, shift sprint, space jump / handbrake,
 R reload, Q/E weapons, C crouch, H horn, M map, V camera, tab radio, esc pause. Gamepad works too.

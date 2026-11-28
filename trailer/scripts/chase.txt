@@ -1,0 +1,6 @@
+# Night police chase: wanted level 3 (OOP_HEAT), autopilot driving, then a high follow camera.
+0.1 hours 23
+0.2 timescale 0
+0.6 tap enter
+6.5 dronefollow 16 7 0 1
+13 end

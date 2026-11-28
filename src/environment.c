@@ -9,7 +9,7 @@ static int weather;
 static double clock_hour;
 static const struct { const char *name; float cloud, rain, fog; } presets[WX_COUNT] = {
     { "clear", 0, 0, 0 }, { "overcast", 1, 0, 0.15f },
-    { "rain", 0.9f, 1, 0.25f }, { "fog", 0.7f, 0, 1 },
+    { "rain", 0.9f, 1, 0.25f }, { "fog", 0.7f, 0, 1 }, { "tornado", 1, 0.55f, 0.2f },
 };
 
 void env_init(void)

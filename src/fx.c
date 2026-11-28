@@ -569,6 +569,62 @@ static void draw_rain(void)
             }
 }
 
+static void puff(Vector3 p, float s, float rot, int sprite, Vector4 c)
+{
+    float cr = cosf(rot) * s, sr = sinf(rot) * s;
+    Vector3 r = Vector3Add(Vector3Scale(r_cam_right, cr), Vector3Scale(r_cam_up, sr));
+    Vector3 u = Vector3Add(Vector3Scale(r_cam_right, -sr), Vector3Scale(r_cam_up, cr));
+    quad(Vector3Subtract(Vector3Subtract(p, r), u), Vector3Subtract(Vector3Add(p, r), u),
+         Vector3Add(Vector3Add(p, r), u), Vector3Add(Vector3Subtract(p, r), u), sprite, c);
+}
+
+/* The funnel is rings of smoke puffs that widen and slow towards the cloud
+   base, leaning and snaking with height. It lowers to the ground as the storm
+   builds. A dust skirt and flying debris orbit the foot. All of it is a pure
+   function of time, so nothing is stored. */
+static void draw_tornado(void)
+{
+    float pw = tornado.power, t = game_s;
+    if (pw < 0.02f) return;
+    Vector3 b = tornado.p;
+    float dist = Vector3Distance(b, cam.position), far = Clamp(1.25f - dist / 1400, 0.35f, 1);
+    float lx = sinf(t * 0.11f) * 0.07f + tornado.dir.x * 0.06f, lz = cosf(t * 0.09f) * 0.07f + tornado.dir.z * 0.06f;
+    for (int k = 0; k < 44; k++) {
+        float h = k / 43.0f, y = h * 240, r = 6 + 8 * h + 70 * h * h * h;
+        float show = Clamp((pw - (1 - h) * 0.85f) * 6, 0, 1);
+        if (show <= 0) continue;
+        Vector3 c = { b.x + lx * y + sinf(t * 1.3f + h * 5) * 3 * h, b.y + y, b.z + lz * y + cosf(t * 1.1f + h * 4) * 3 * h };
+        int m = 6 + (int)(h * 8);
+        float g = 0.20f + 0.12f * h;
+        for (int j = 0; j < m; j++) {
+            float a = t * (2.6f - 1.8f * h) + j * 2 * PI / m + k * 0.9f;
+            Vector3 p = { c.x + cosf(a) * r * 0.7f, c.y, c.z + sinf(a) * r * 0.7f };
+            puff(p, r * 0.9f + 4, a, SP_PUFF, (Vector4){ g, g * 0.98f, g * 0.95f, 0.85f * show * far });
+        }
+    }
+    for (int i = 0; i < 20; i++) {   // the wall cloud it hangs from
+        float a = i * 2.4f + t * 0.15f, r = 60 + hash2(i, 5) * 140;
+        Vector3 p = { b.x + lx * 240 + cosf(a) * r, b.y + 235 + hash2(i, 9) * 15, b.z + lz * 240 + sinf(a) * r };
+        puff(p, 70, a, SP_PUFF, (Vector4){ 0.24f, 0.24f, 0.25f, 0.7f * pw * far });
+    }
+    float foot = Clamp((pw - 0.75f) * 4, 0, 1);
+    if (foot <= 0) return;
+    for (int i = 0; i < 56; i++) {
+        float h1 = hash2(i, 3), h2 = hash2(i, 7), ph = t * (0.25f + 0.2f * h2) + h1;
+        ph -= floorf(ph);
+        float a = h1 * 2 * PI + t * (1.6f + h2), r = 7 + h2 * 26 + ph * 8;
+        Vector3 p = { b.x + cosf(a) * r, b.y + 1 + ph * 12, b.z + sinf(a) * r };
+        puff(p, 3 + h1 * 4 + ph * 3, a, SP_PUFF, (Vector4){ 0.46f, 0.39f, 0.30f, 0.45f * foot * far * (1 - ph) });
+    }
+    for (int i = 0; i < 48; i++) {
+        float h1 = hash2(i, 11), h2 = hash2(i, 13), ph = t * (0.12f + 0.1f * h1) + h2;
+        ph -= floorf(ph);
+        float a = h2 * 2 * PI + t * (2.4f + h1), r = 5 + h1 * 16 + ph * 10;
+        Vector3 p = { b.x + cosf(a) * r, b.y + ph * 45, b.z + sinf(a) * r };
+        puff(p, 0.3f + h2 * 0.7f, t * 5 + i, SP_DEBRIS, (Vector4){ 0.2f, 0.17f, 0.14f, foot * (1 - ph * ph) });
+    }
+}
+
 void fx_draw(int pass)
 {
     if (pass != PASS_MAIN) return;
@@ -598,6 +654,7 @@ void fx_draw(int pass)
 
     draw_parts(false);
     draw_rain();
+    draw_tornado();
     if (nvb) flush(false, tint);
     draw_parts(true);
     draw_tracers();

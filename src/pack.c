@@ -138,7 +138,7 @@ static void rd_clip(Rd *r, Clip *c)
 
 static void rd_cars(Rd *r)
 {
-    for (int i = 0; i < CAR_MODELS; i++) {
+    for (int i = 0; i < CAR_PACKED; i++) {
         CarModel *c = &car_models[i];
         for (int k = 0; k < 4; k++) c->wheel_pos[k] = (Vector3){ rdf(r), rdf(r), rdf(r) };
         c->wheel_r = rdf(r);

@@ -11,3 +11,5 @@ dist/
 sessions/
 builds/
 __pycache__/
+.codex/
+trailer/media/

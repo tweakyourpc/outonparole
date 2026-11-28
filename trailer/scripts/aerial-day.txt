@@ -1,0 +1,6 @@
+# Opening aerial: from high over the harbour side down toward the towers of Lower Manhattan.
+0.1 hours 16.6
+0.2 timescale 0
+0.3 drone 420 190 -430 0 40 0
+0.5 dronemove 9 110 70 -140 -30 22 90
+10 end

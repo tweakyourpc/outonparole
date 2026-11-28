@@ -1,0 +1,7 @@
+# The city as data: cyber view, flying low between the towers at night.
+0.1 hours 23
+0.2 timescale 0
+0.2 view cyber
+0.3 drone 70 26 -120 10 22 60
+0.5 dronemove 8.5 25 18 20 -10 26 160
+9 end

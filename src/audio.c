@@ -17,8 +17,9 @@ extern const int voice_blob_len, voice_rate, sfx_plain, voice_clip_start[];
 #define RATE 44100
 #define BLK 64
 #define NVOICE 48
-#define RING 8192
-#define RING_TARGET 1600
+#define RING 16384
+#define RING_TARGET_MIN 1600
+#define RING_TARGET_MAX 6000
 #define NENG 6
 #define TAU 6.2831853f
 
@@ -69,7 +70,7 @@ static const struct { float vol, send, prio, mind, maxd, cd; } defs[S_COUNT] = {
     [S_V_GUN]       = { 0.95f, 0.25f, 5, 3, 70, 8 },
 };
 
-static const uint8_t cylinders[CAR_MODELS] = { 6, 4, 4, 6, 8, 8, 4, 8, 8, 4 };
+static const uint8_t cylinders[CAR_MODELS] = { 6, 4, 4, 6, 8, 8, 4, 8, 8, 4, 4, 6 };
 
 // ---- private random, never touches the simulation rng
 
@@ -468,7 +469,7 @@ static void fire_block(Fire *f, float *m)
 typedef struct { float wait, t, dur, f0, f1, ph, pan, amp; int left; bool on; } Bird;
 
 static struct {
-    float day, day_t, night_t, rain, rain_t;
+    float day, day_t, night_t, rain, rain_t, roar, roar_t;
     float lp[4], lvl, t;
     Bird bird;
     float cricket_t[2];
@@ -479,6 +480,7 @@ static void ambience_block(float *dry)
     amb.t += (float)BLK / RATE;
     amb.day += (amb.day_t - amb.day) * 0.003f;
     amb.rain += (amb.rain_t - amb.rain) * 0.003f;
+    amb.roar += (amb.roar_t - amb.roar) * 0.01f;
     float night = 1 - amb.day;
     float swell = 0.7f + 0.3f * sinf(amb.t * 0.21f) * sinf(amb.t * 0.057f + 2);
     float a = lpcoef(140), b = lpcoef(900);
@@ -489,6 +491,7 @@ static void ambience_block(float *dry)
             amb.lp[2 + ch] += b * (n - amb.lp[2 + ch]);
             dry[i * 2 + ch] += (amb.lp[ch] * 1.2f + amb.lp[2 + ch] * 0.12f) * 0.05f * swell;
             dry[i * 2 + ch] += (n * 0.5f + amb.lp[2 + ch]) * amb.rain * 0.035f;
+            dry[i * 2 + ch] += (amb.lp[ch] * 2.5f + amb.lp[2 + ch] * 0.6f) * amb.roar * 0.3f;   // tornado
         }
     }
     // birds: short rising or falling whistles in phrases
@@ -607,7 +610,8 @@ void audio_render(float *out, int frames)
 // ---- live output: the stream callback drains a ring the main thread keeps topped up
 
 static float ring[RING * 2];
-static atomic_uint ring_r, ring_w;
+static atomic_uint ring_r, ring_w, ring_dry;
+static unsigned ring_target = RING_TARGET_MIN;
 static bool live;
 
 static void pull(float *o, unsigned frames)
@@ -618,16 +622,25 @@ static void pull(float *o, unsigned frames)
             o[i * 2] = ring[(r & (RING - 1)) * 2];
             o[i * 2 + 1] = ring[(r & (RING - 1)) * 2 + 1];
             r++;
-        } else o[i * 2] = o[i * 2 + 1] = 0;
+        } else {
+            o[i * 2] = o[i * 2 + 1] = 0;
+            atomic_fetch_add_explicit(&ring_dry, 1, memory_order_relaxed);
+        }
     }
     atomic_store_explicit(&ring_r, r, memory_order_release);
 }
 
 static void pump(void)
 {
+    /* A frame hitch can drain the ring before the mixer runs again. Grow the
+       cushion after any underrun so playback stays continuous. */
+    if (atomic_exchange_explicit(&ring_dry, 0, memory_order_relaxed) && ring_target < RING_TARGET_MAX) {
+        ring_target += 1024;
+        if (ring_target > RING_TARGET_MAX) ring_target = RING_TARGET_MAX;
+    }
     unsigned w = atomic_load_explicit(&ring_w, memory_order_relaxed);
     unsigned fill = w - atomic_load_explicit(&ring_r, memory_order_acquire);
-    while (fill < RING_TARGET) {
+    while (fill < ring_target && fill + BLK <= RING) {
         float tmp[BLK * 2];
         audio_render(tmp, BLK);
         memcpy(&ring[(w & (RING - 1)) * 2], tmp, sizeof tmp);
@@ -752,6 +765,8 @@ void audio_tick(float dt)
     float h = day_hours;
     amb.day_t = Clamp((h - 5) / 2, 0, 1) * Clamp((20 - h) / 2, 0, 1);
     amb.rain_t = env_rain;
+    float td = Vector3Distance(camera_focus(), tornado.p);
+    amb.roar_t = tornado.power * powf(Clamp(1 - td / 800, 0, 1), 1.5f) * (0.75f + 0.25f * sinf(vclock * 0.7f));
     radio_tick(player_car() >= 0, vclock < radio_until);
     if (!audio_offline && live) pump();
 }

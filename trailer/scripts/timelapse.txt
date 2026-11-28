@@ -1,0 +1,5 @@
+# Sunset into night over the skyline: 15 simulated minutes per second.
+0.1 hours 16.0
+0.2 timescale 900
+0.3 drone 150 62 -200 0 26 40
+10 end

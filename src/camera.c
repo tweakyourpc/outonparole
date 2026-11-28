@@ -191,6 +191,9 @@ void drone_cmd(const char *cmd, const float *v)
 void camera_update(const Input *in, float dt)
 {
     if (flight.on) { flight_camera(in, dt); return; }
+    Vector3 lp, lt;
+    float lf;
+    if (laptop_camera(&lp, &lt, &lf, dt)) { cam.position = lp; cam.target = lt; cam.fovy = lf; cam.up = (Vector3){ 0, 1, 0 }; return; }
     Ped *p = &peds[PLAYER];
     bool incar = p->used && p->state == PS_IN_CAR && p->car >= 0 && cars[p->car].used;
     if (in->hit & BTN_CAM) dist_mode = (dist_mode + 1) % 3;

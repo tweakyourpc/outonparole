@@ -1,7 +1,7 @@
 #ifndef ENVIRONMENT_H
 #define ENVIRONMENT_H
 
-enum { WX_CLEAR, WX_OVERCAST, WX_RAIN, WX_FOG, WX_COUNT };
+enum { WX_CLEAR, WX_OVERCAST, WX_RAIN, WX_FOG, WX_TORNADO, WX_COUNT };
 extern float day_hours;
 extern float env_cloud, env_rain, env_fog, env_wetness;
 extern float env_clock_rate;

@@ -1,0 +1,6 @@
+# Any city: an aerial pass over the City of London district, staying above the towers.
+0.1 hours 15
+0.2 timescale 0
+0.3 drone 420 200 -420 0 30 0
+0.5 dronemove 8 230 150 -170 -20 20 40
+9 end

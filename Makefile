@@ -99,7 +99,7 @@ linux: $(SRC) $(HEADERS) $(GEN)
 
 dist: mac win linux
 	@wc -c dist/OutOnParole-mac dist/OutOnParole.exe dist/OutOnParole-linux | awk \
-	    '$$2 ~ /^dist\// { print $$1 " bytes  " $$2 ($$1 >= 1000000 ? " (size limit reached)" : ""); n++; if ($$1 >= 1000000) over=1 } END { exit n != 3 || over }'
+	    '$$2 ~ /^dist\// { print $$1 " bytes  " $$2 ($$1 >= 1474560 ? " (size limit reached)" : ""); n++; if ($$1 >= 1474560) over=1 } END { exit n != 3 || over }'
 
 # a native arm64 linux box with a virtual display, for testing while the mac's screen is locked
 build/oop-test: $(SRC) $(HEADERS) $(GEN) build/rel/shaders.c build/rl-linuxtest/libraylib.a

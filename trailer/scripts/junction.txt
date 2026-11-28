@@ -1,0 +1,6 @@
+# Dusk at Reade Street and Broadway: corner signals, street signs and traffic, slow push-in along the street.
+0.1 hours 17.0
+0.2 timescale 0
+0.3 drone 33.3 4.5 190.1 9.6 2.8 209.1
+0.5 dronemove 8 21.6 3.8 199.6 9.6 3.2 209.1
+9 end

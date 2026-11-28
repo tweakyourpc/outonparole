@@ -33,17 +33,19 @@ const char *real_city_name;
 long long real_city_time;
 int real_city_active;
 int country_active;
-static CountryField country_field_list[96];
+static CountryField country_field_list[160];
 static int n_country_fields;
+static CountryParking country_parking_list[256];
+static int n_country_parking;
 GLuint world_tex, sig_tex;
 Vector2 layer_cells[L_COUNT];
 
 /* Signal groups: two per signalised junction, stored in a 256 x 16 texture. */
 #define SIG_GROUPS 4096
 #define SIG_TEX_W 256
-#define CHN 32
+#define CHN 64
 #define CHS 64.0f
-#define CH0 (-1024.0f)
+#define CH0 (-2048.0f)
 #define SW 4.0f
 #define SWY 0.10f
 #define WATER_Y (-0.9f)
@@ -2272,8 +2274,8 @@ static void terrain_cell(float x, float z, float s)
 
 static void build_terrain(void)
 {
-    for (float z = CH0; z < -CH0; z += 32)
-        for (float x = CH0; x < -CH0; x += 32) {
+    for (float z = -1024; z < 1024; z += 32)
+        for (float x = -1024; x < 1024; x += 32) {
             bool near = x > xmin_o - 330 && x < xmax_o + 330 && z > zmin_o - 330 && z < zmax_o + 330;
             if (near) {
                 for (int a = 0; a < 4; a++)
@@ -2303,8 +2305,8 @@ static void water_cell(float x, float z, float s)
 
 static void build_water(void)
 {
-    for (float z = CH0; z < -CH0; z += 16)
-        for (float x = CH0; x < -CH0; x += 16) {
+    for (float z = -1024; z < 1024; z += 16)
+        for (float x = -1024; x < 1024; x += 16) {
             float d = world_coast(x + 8, z + 8);
             if (d < -60) water_cell(x, z, 16);
             else if (d < 40) for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) water_cell(x + a * 8, z + b * 8, 8);
@@ -2764,7 +2766,7 @@ static void build_walk(void)
 
 // ---------------------------------------------------------------- spatial grids and queries
 
-#define GN 64
+#define GN 128
 #define GC 32.0f
 
 static int *box_start, *box_items;
@@ -3111,56 +3113,99 @@ void world_draw(int pass)
 
 // ---------------------------------------------------------------- rural world
 
-static const float country_rx[9] = { -840, -620, -385, -150, 70, 295, 520, 745, 875 };
-static const float country_rz[9] = { -860, -635, -400, -165, 55, 285, 515, 740, 870 };
+#define COUNTRY_N 11
+static const float country_rx[COUNTRY_N] = { -1540, -1230, -930, -630, -320, 0, 320, 630, 930, 1230, 1540 };
+static const float country_rz[COUNTRY_N] = { -1520, -1220, -920, -610, -310, 0, 310, 610, 920, 1220, 1520 };
 
-static bool country_town_cell(int i, int j)
+/* Four outlying towns and one market town at the crossroads. */
+static const int country_towns[5][2] = { { 0, 0 }, { 9, 0 }, { 0, 9 }, { 9, 9 }, { 5, 5 } };
+
+static int country_town_role(int i, int j)
 {
-    return (i == 1 && j == 1) || (i == 5 && j == 1) || (i == 2 && j == 5) ||
-           (i == 6 && j == 4) || (i == 6 && j == 7);
+    for (int t = 0; t < 5; t++)
+        if (i == country_towns[t][0] && j == country_towns[t][1]) return 1;
+    for (int t = 0; t < 5; t++) {
+        int ii = country_towns[t][0] + (country_towns[t][0] >= 5 ? -1 : 1);
+        if (i == ii && j == country_towns[t][1]) return 2;
+    }
+    return 0;
 }
 
 static Mat country_grass(float x, float z)
 {
-    float n = pnoise(x * 0.012f, z * 0.012f, 1 << 16, 91) * 36 +
-              pnoise(x * 0.07f, z * 0.07f, 1 << 16, 92) * 14;
-    int g = (int)(150 + n), r = (int)(g * 0.72f), b = (int)(g * 0.55f);
+    float n = pnoise(x * 0.012f, z * 0.012f, 1 << 16, 91) * 28 +
+              pnoise(x * 0.07f, z * 0.07f, 1 << 16, 92) * 12;
+    int g = (int)(118 + n), r = (int)(g * 0.64f), b = (int)(g * 0.46f);
     return M(L_GRASS, (r << 16) | (g << 8) | b);
 }
 
 static void country_ground(void)
 {
-    for (float z = -960; z < 960; z += 32)
-        for (float x = -960; x < 960; x += 32)
+    for (float z = -COUNTRY_HALF - 64; z < COUNTRY_HALF + 64; z += 32)
+        for (float x = -COUNTRY_HALF - 64; x < COUNTRY_HALF + 64; x += 32)
             hq(GEO_GROUND, x, z, x + 32, z + 32, -0.03f, country_grass(x + 16, z + 16));
 }
 
 static void country_roads(void)
 {
     M_ASPHALT = M(L_ASPHALT, 0xffffff);
-    Mat shoulder = M(L_GRAVEL, 0xb8ad98);
+    Mat asphalt = M_ASPHALT;
+    Mat gravel = M(L_GRAVEL, 0xb9ad96);
+    Mat dirt = M(L_GRAVEL, 0x9a8c74);
     Mat line = M(L_YELLOW, 0xffffff);
+
     for (int i = 0; i < ngx; i++) {
-        hq(GEO_GROUND, gx[i] - rhx[i] - 2.4f, -900, gx[i] + rhx[i] + 2.4f, 900, -0.012f, shoulder);
-        hq(GEO_GROUND, gx[i] - rhx[i], -900, gx[i] + rhx[i], 900, 0, M_ASPHALT);
-        paint_strip(V3(gx[i], 0, -880), V3(gx[i], 0, 880), 0.28f, line, 9);
+        bool paved = i == 5;
+        Mat surf = paved ? asphalt : gravel;
+        float h = rhx[i];
+        hq(GEO_GROUND, gx[i] - h - 2.0f, -COUNTRY_HALF - 40, gx[i] + h + 2.0f, COUNTRY_HALF + 40, -0.012f, dirt);
+        hq(GEO_GROUND, gx[i] - h, -COUNTRY_HALF - 40, gx[i] + h, COUNTRY_HALF + 40, paved ? 0.004f : 0, surf);
+        for (int j = 0; j + 1 < ngz; j++) {
+            float z0 = gz[j] + rhz[j] + 4.0f, z1 = gz[j + 1] - rhz[j + 1] - 4.0f;
+            if (z1 <= z0) continue;
+            if (paved) {
+                hq(GEO_GROUND, gx[i] - 0.12f, z0, gx[i] + 0.12f, z1, 0.016f, line);
+            } else {
+                hq(GEO_GROUND, gx[i] - 0.35f, z0, gx[i] + 0.35f, z1, 0.006f, country_grass(gx[i], (z0 + z1) * 0.5f));
+                hq(GEO_GROUND, gx[i] - 1.55f, z0, gx[i] - 1.15f, z1, 0.005f, dirt);
+                hq(GEO_GROUND, gx[i] + 1.15f, z0, gx[i] + 1.55f, z1, 0.005f, dirt);
+            }
+        }
     }
     for (int j = 0; j < ngz; j++) {
-        hq(GEO_GROUND, -900, gz[j] - rhz[j] - 2.4f, 900, gz[j] + rhz[j] + 2.4f, -0.012f, shoulder);
-        hq(GEO_GROUND, -900, gz[j] - rhz[j], 900, gz[j] + rhz[j], 0, M_ASPHALT);
-        paint_strip(V3(-880, 0, gz[j]), V3(880, 0, gz[j]), 0.28f, line, 9);
+        bool paved = j == 5;
+        Mat surf = paved ? asphalt : gravel;
+        float h = rhz[j];
+        hq(GEO_GROUND, -COUNTRY_HALF - 40, gz[j] - h - 2.0f, COUNTRY_HALF + 40, gz[j] + h + 2.0f, -0.012f, dirt);
+        hq(GEO_GROUND, -COUNTRY_HALF - 40, gz[j] - h, COUNTRY_HALF + 40, gz[j] + h, paved ? 0.004f : 0, surf);
+        for (int i = 0; i + 1 < ngx; i++) {
+            float x0 = gx[i] + rhx[i] + 4.0f, x1 = gx[i + 1] - rhx[i + 1] - 4.0f;
+            if (x1 <= x0) continue;
+            if (paved) {
+                hq(GEO_GROUND, x0, gz[j] - 0.12f, x1, gz[j] + 0.12f, 0.016f, line);
+            } else {
+                hq(GEO_GROUND, x0, gz[j] - 0.35f, x1, gz[j] + 0.35f, 0.006f, country_grass((x0 + x1) * 0.5f, gz[j]));
+                hq(GEO_GROUND, x0, gz[j] - 1.55f, x1, gz[j] - 1.15f, 0.005f, dirt);
+                hq(GEO_GROUND, x0, gz[j] + 1.15f, x1, gz[j] + 1.55f, 0.005f, dirt);
+            }
+        }
     }
 }
 
-static void fence_run(float x0, float z0, float x1, float z1, Mat post, Mat rail)
+static void fence_run(float x0, float z0, float x1, float z1, float gap_c, float gap_half, Mat post, Mat rail)
 {
     float len = fmaxf(fabsf(x1 - x0), fabsf(z1 - z0));
-    int n = (int)fmaxf(1, ceilf(len / 14.0f));
+    int n = (int)fmaxf(1, ceilf(len / 16.0f));
+    bool along_x = fabsf(x1 - x0) > fabsf(z1 - z0);
     for (int k = 0; k <= n; k++) {
         float t = (float)k / n, x = mixf(x0, x1, t), z = mixf(z0, z1, t);
-        sbox(x - 0.09f, 0, z - 0.09f, x + 0.09f, 1.35f, z + 0.09f, post, post);
+        bool in_gap = gap_half > 0 && ((along_x && fabsf(x - gap_c) < gap_half) || (!along_x && fabsf(z - gap_c) < gap_half));
+        if (!in_gap) sbox(x - 0.09f, 0, z - 0.09f, x + 0.09f, 1.35f, z + 0.09f, post, post);
         if (k == n) continue;
         float u = (float)(k + 1) / n, nx = mixf(x0, x1, u), nz = mixf(z0, z1, u);
+        float mx = (x + nx) * 0.5f, mz = (z + nz) * 0.5f;
+        bool seg_gap = gap_half > 0 && ((along_x && fabsf(mx - gap_c) < gap_half) || (!along_x && fabsf(mz - gap_c) < gap_half));
+        if (seg_gap) continue;
         for (int rail_y = 0; rail_y < 2; rail_y++) {
             float y = 0.55f + rail_y * 0.45f;
             sbox(fminf(x, nx), y, fminf(z, nz), fmaxf(x, nx) + 0.02f, y + 0.08f, fmaxf(z, nz) + 0.02f, rail, rail);
@@ -3168,12 +3213,12 @@ static void fence_run(float x0, float z0, float x1, float z1, Mat post, Mat rail
     }
 }
 
-static void country_fence(Rect r, Mat post, Mat rail)
+static void country_fence(Rect r, Mat post, Mat rail, float gate_x)
 {
-    fence_run(r.x0, r.z0, r.x1, r.z0, post, rail);
-    fence_run(r.x1, r.z0, r.x1, r.z1, post, rail);
-    fence_run(r.x1, r.z1, r.x0, r.z1, post, rail);
-    fence_run(r.x0, r.z1, r.x0, r.z0, post, rail);
+    fence_run(r.x0, r.z0, r.x1, r.z0, gate_x, 3.5f, post, rail);
+    fence_run(r.x1, r.z0, r.x1, r.z1, 1e9f, 0, post, rail);
+    fence_run(r.x1, r.z1, r.x0, r.z1, 1e9f, 0, post, rail);
+    fence_run(r.x0, r.z1, r.x0, r.z0, 1e9f, 0, post, rail);
 }
 
 static void country_gable(float x0, float x1, float z0, float z1, float y, float h, Mat m)
@@ -3185,122 +3230,418 @@ static void country_gable(float x0, float x1, float z0, float z1, float y, float
     vfm(GEO_SOLID, 1, x0, x1, z1, y, y + h, m);
 }
 
-static void country_house(float x, float z, float w, float d, float h, int style)
+static void country_house(float x, float z, float w, float d, float h, int style, bool flip)
 {
     static const int walls[4] = { 0xd8c7a8, 0xc4d0b4, 0xe2d2b8, 0xb9c6cb };
     Mat wall = M(L_STUCCO, walls[style & 3]);
     Mat roof = M(L_SHINGLE, (style & 1) ? 0x7a4a3a : 0x4d5b60);
     Mat win = mf(M(L_WIN_STUCCO, 0xffffff), F_WIN, next_seed());
+    Mat door = M(L_DOOR, 0x5a4434);
+    Mat brick = M(L_BRICK, 0x9a5a48);
     float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
     solid(x0, 0, z0, x1, h, z1, wall, roof);
     country_gable(x0 - 0.5f, x1 + 0.5f, z0 - 0.5f, z1 + 0.5f, h, w * 0.30f, roof);
-    float ww = w * 0.18f;
-    vfm(GEO_SOLID, 1, x - ww, x + ww, z1 + 0.02f, h * 0.32f, h * 0.65f, win);
-    vfm(GEO_SOLID, 1, x - w * 0.38f, x - w * 0.20f, z1 + 0.02f, h * 0.32f, h * 0.62f, win);
-    vfm(GEO_SOLID, 1, x + w * 0.20f, x + w * 0.38f, z1 + 0.02f, h * 0.32f, h * 0.62f, win);
-    vfm(GEO_SOLID, 3, z + d * 0.15f, z + d * 0.32f, x1 + 0.02f, h * 0.34f, h * 0.63f, win);
-    sbox(x - 0.05f, 0, z1, x + 1.0f, 0.12f, z1 + 2.0f, M(L_CONCRETE, 0xb0aaa0), M(L_CONCRETE, 0xb0aaa0));
+    int front = flip ? 0 : 1;
+    float fz = flip ? z0 - 0.02f : z1 + 0.02f;
+    float ww = w * 0.16f;
+    vfm(GEO_SOLID, front, x - ww, x + ww, fz, h * 0.34f, h * 0.66f, win);
+    vfm(GEO_SOLID, front, x - w * 0.38f, x - w * 0.22f, fz, h * 0.34f, h * 0.64f, win);
+    vfm(GEO_SOLID, front, x + w * 0.22f, x + w * 0.38f, fz, h * 0.34f, h * 0.64f, win);
+    vfm(GEO_SOLID, front, x - 0.55f, x + 0.55f, fz, 0, h * 0.34f, door);
+    vfm(GEO_SOLID, 3, z + d * 0.12f, z + d * 0.30f, x1 + 0.02f, h * 0.34f, h * 0.64f, win);
+    float pz0 = flip ? z0 - 2.2f : z1, pz1 = flip ? z0 : z1 + 2.2f;
+    sbox(x - 2.0f, 0, pz0, x + 2.0f, 0.12f, pz1, M(L_CONCRETE, 0xb0aaa0), M(L_CONCRETE, 0xb0aaa0));
+    sbox(x - 2.2f, h * 0.55f, pz0, x + 2.2f, h * 0.60f, pz1, roof, roof);
+    sbox(x - 1.9f, 0, pz0 + 0.15f, x - 1.75f, h * 0.55f, pz0 + 0.30f, wall, wall);
+    sbox(x + 1.75f, 0, pz0 + 0.15f, x + 1.9f, h * 0.55f, pz0 + 0.30f, wall, wall);
+    sbox(x + w * 0.28f, h, z + d * 0.16f, x + w * 0.28f + 0.8f, h + 1.4f, z + d * 0.16f + 0.8f, brick, brick);
 }
 
 static void country_barn(float x, float z, float w, float d, float h)
 {
     Mat wall = M(L_STUCCO, 0x9a3f32);
     Mat roof = M(L_SHINGLE, 0x4b4642);
+    Mat trim = M(L_WOOD, 0xe0d8c8);
     float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
     solid(x0, 0, z0, x1, h, z1, wall, roof);
     country_gable(x0 - 0.8f, x1 + 0.8f, z0 - 0.6f, z1 + 0.6f, h, w * 0.26f, roof);
     vfm(GEO_SOLID, 1, x - 2.4f, x + 2.4f, z1 + 0.02f, 0, h * 0.62f, M(L_DOOR, 0x5a4434));
-    vfm(GEO_SOLID, 1, x - 0.1f, x + 0.1f, z1 + 0.03f, 0, h * 0.62f, M(L_WOOD, 0xe0d8c8));
+    vfm(GEO_SOLID, 1, x - 0.08f, x + 0.08f, z1 + 0.03f, 0, h * 0.62f, trim);
+    vfm(GEO_SOLID, 1, x - 1.2f, x + 1.2f, z1 + 0.03f, h * 0.66f, h * 0.88f, M(L_DOOR, 0x4a382c));
+    sbox(x1, 0, z - d * 0.15f, x1 + 5.0f, h * 0.55f, z + d * 0.35f, wall, roof);
 }
 
 static void country_silo(float x, float z, float h, float r)
 {
-    Mat side = M(L_METAL, 0xa8adb0), top = M(L_PLAIN, 0x6d7175);
+    Mat side = M(L_METAL, 0xb8bdc0), top = M(L_METAL, 0x6d7478), dark = M(L_METAL, 0x4a4f52);
     cyl(GEO_SOLID, x, 0, z, h, r, 14, side, top);
-    cyl(GEO_SOLID, x, h, z, h + r * 0.6f, r * 1.05f, 14, side, top);
+    tube(GEO_SOLID, V3(x, h, z), V3(x, h + r * 0.75f, z), r * 1.02f, 0.18f, 14, top, 1, 2);
+    sbox(x + r - 0.10f, 0, z - 0.32f, x + r, h, z - 0.22f, dark, dark);
+    sbox(x + r - 0.10f, 0, z + 0.22f, x + r, h, z + 0.32f, dark, dark);
+    for (float y = 0.8f; y < h - 0.5f; y += 1.1f)
+        sbox(x + r - 0.11f, y, z - 0.32f, x + r + 0.02f, y + 0.06f, z + 0.32f, dark, dark);
     add_box(x - r, 0, z - r, x + r, h, z + r);
 }
 
 static void country_tree(float x, float z, float h)
 {
-    Mat bark = M(L_BARK, 0x6b4a32), leaf = M(L_LEAF, 0x4f7a43);
-    tube(GEO_SOLID, V3(x, 0, z), V3(x, h * 0.7f, z), 0.28f, 0.18f, 7, bark, 1, 2);
-    cyl(GEO_SOLID, x, h * 0.45f, z, h, h * 0.28f, 9, leaf, leaf);
-    cyl(GEO_SOLID, x, h * 0.72f, z, h * 1.18f, h * 0.20f, 9, leaf, leaf);
+    Mat bark = M(L_BARK, 0x6b4a32), leaf = M(L_LEAF, 0x557a3f);
+    tube(GEO_SOLID, V3(x, 0, z), V3(x, h * 0.65f, z), 0.30f, 0.18f, 7, bark, 1, 2);
+    cyl(GEO_SOLID, x, h * 0.40f, z, h * 0.94f, h * 0.31f, 10, leaf, leaf);
+    cyl(GEO_SOLID, x, h * 0.62f, z, h * 1.10f, h * 0.23f, 9, leaf, leaf);
+    cyl(GEO_SOLID, x + h * 0.12f, h * 0.48f, z - h * 0.07f, h * 0.86f, h * 0.21f, 9, leaf, leaf);
 }
 
-static void country_town(int i, int j, int idx)
+static void country_bale(float x, float z, float r)
+{
+    Mat hay = M(L_SAND, 0xc9b06a), end = M(L_SAND, 0xb59a58);
+    Vector3 a = V3(x - r * 0.9f, r * 0.9f, z), b = V3(x + r * 0.9f, r * 0.9f, z);
+    tube(GEO_SOLID, a, b, r, r, 10, hay, 2, 1);
+    disc(GEO_SOLID, V3(a.x, a.y, z), V3(-1, 0, 0), r, 10, end);
+    disc(GEO_SOLID, V3(b.x, b.y, z), V3(1, 0, 0), r, 10, end);
+    add_box(x - r * 0.9f, 0, z - r, x + r * 0.9f, r * 1.8f, z + r);
+}
+
+static void country_trough(float x, float z)
+{
+    Mat wood = M(L_WOOD, 0x8a6a4a);
+    sbox(x - 1.8f, 0, z - 0.6f, x + 1.8f, 0.62f, z + 0.6f, wood, wood);
+    hq(GEO_GROUND, x - 1.55f, z - 0.38f, x + 1.55f, z + 0.38f, 0.60f, M(L_PLAIN, 0x3a6a7a));
+    add_box(x - 1.8f, 0, z - 0.6f, x + 1.8f, 0.62f, z + 0.6f);
+}
+
+static void country_mailbox(float x, float z)
+{
+    Mat wood = M(L_WOOD, 0x6a4a34), metal = M(L_METAL, 0x8a9094), flag = M(L_PLAIN, 0xc03028);
+    sbox(x - 0.07f, 0, z - 0.07f, x + 0.07f, 1.25f, z + 0.07f, wood, wood);
+    sbox(x - 0.26f, 1.05f, z - 0.20f, x + 0.26f, 1.45f, z + 0.20f, metal, metal);
+    sbox(x - 0.27f, 1.22f, z - 0.21f, x - 0.20f, 1.42f, z + 0.21f, flag, flag);
+}
+
+static void country_shed(float x, float z, float w, float d, float h)
+{
+    Mat wall = M(L_METAL, 0x8a8f8c), roof = M(L_METAL, 0x5f6668);
+    float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    solid(x0, 0, z0, x1, h, z1, wall, roof);
+    country_gable(x0 - 0.4f, x1 + 0.4f, z0 - 0.4f, z1 + 0.4f, h, 2.4f, roof);
+    vfm(GEO_SOLID, 1, x - 4.0f, x + 4.0f, z1 + 0.02f, 0, h * 0.78f, M(L_GARAGE, 0xffffff));
+}
+
+static void country_water_tower(float x, float z, float h)
+{
+    Mat steel = M(L_METAL, 0xc8d0d2), dark = M(L_METAL, 0x6d7a80), blue = M(L_METAL, 0x3e6f8f);
+    float b = 2.8f, t = 1.6f;
+    for (int a = 0; a < 4; a++) {
+        float sx = (a & 1) ? 1.0f : -1.0f, sz = (a & 2) ? 1.0f : -1.0f;
+        tube(GEO_SOLID, V3(x + sx * b, 0, z + sz * b), V3(x + sx * t, h, z + sz * t), 0.16f, 0.12f, 6, steel, 1, 4);
+    }
+    for (int a = 0; a < 2; a++) {
+        float s = a ? 1.0f : -1.0f;
+        tube(GEO_SOLID, V3(x - b, h * 0.28f, z + s * b), V3(x + b, h * 0.28f, z - s * b), 0.07f, 0.07f, 5, dark, 1, 3);
+        tube(GEO_SOLID, V3(x + s * b, h * 0.28f, z - b), V3(x - s * b, h * 0.28f, z + b), 0.07f, 0.07f, 5, dark, 1, 3);
+    }
+    cyl(GEO_SOLID, x, h, z, h + 4.8f, 4.2f, 16, steel, steel);
+    cyl(GEO_SOLID, x, h + 1.1f, z, h + 1.9f, 4.22f, 16, blue, blue);
+    tube(GEO_SOLID, V3(x, h + 4.8f, z), V3(x, h + 6.4f, z), 4.2f, 0.25f, 16, steel, 1, 2);
+    sbox(x + 4.0f, 0, z - 0.38f, x + 4.1f, h + 4.8f, z - 0.30f, dark, dark);
+    sbox(x + 4.0f, 0, z + 0.30f, x + 4.1f, h + 4.8f, z + 0.38f, dark, dark);
+    for (float y = 0.5f; y < h + 4.5f; y += 0.8f)
+        sbox(x + 4.0f, y, z - 0.30f, x + 4.12f, y + 0.05f, z + 0.30f, dark, dark);
+}
+
+static void country_grain_elevator(float x, float z)
+{
+    Mat conc = M(L_CONCRETE, 0xc9c3b4), metal = M(L_METAL, 0xa8b0b2), roof = M(L_METAL, 0x6d7478);
+    solid(x - 5, 0, z - 5, x + 5, 25, z + 5, conc, roof);
+    solid(x - 3, 25, z - 3, x + 3, 30, z + 3, metal, roof);
+    tube(GEO_SOLID, V3(x - 18, 0, z - 2), V3(x - 5, 20, z - 2), 0.8f, 0.8f, 8, metal, 1, 6);
+    country_silo(x - 11, z + 12, 17, 4.2f);
+    country_silo(x, z + 12, 19, 4.2f);
+    country_silo(x + 11, z + 12, 15, 4.2f);
+    solid(x + 12, 0, z - 8, x + 24, 6, z + 4, M(L_METAL, 0x8a5a44), roof);
+    sbox(x + 6, 6, z + 8, x + 22, 6.4f, z + 16, roof, roof);
+}
+
+static void country_add_parking(float x, float z, float yaw, int kind)
+{
+    if (n_country_parking < 256)
+        country_parking_list[n_country_parking++] = (CountryParking){ V3(x, 0, z), yaw, kind };
+}
+
+static void country_store(float x, float z, float w, float d, float h)
+{
+    Mat wall = M(L_STUCCO, 0xd8cbb2), roof = M(L_SHINGLE, 0x5a5f63), trim = M(L_WOOD, 0x6b4a34);
+    float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    solid(x0, 0, z0, x1, h, z1, wall, roof);
+    sbox(x0 - 0.3f, h, z0 - 0.3f, x1 + 0.3f, h + 0.6f, z1 + 0.3f, wall, roof);
+    vfm(GEO_SOLID, 1, x - 4.0f, x + 4.0f, z1 + 0.02f, 0, h * 0.40f, M(L_STOREFRONT, 0xffffff));
+    vfm(GEO_SOLID, 1, x - 1.0f, x + 1.0f, z1 + 0.03f, 0, h * 0.34f, M(L_DOOR, 0x4a382c));
+    vfm(GEO_SOLID, 1, x - 3.5f, x + 3.5f, z1 + 0.04f, h * 0.56f, h * 0.76f, M(L_PLAIN, 0x7a2f28));
+    float cz0 = z1 + 0.2f, cz1 = z1 + 9.0f;
+    sbox(x - 9, 4.2f, cz0, x + 9, 4.5f, cz1, roof, roof);
+    sbox(x - 8.5f, 0, cz1 - 0.2f, x - 8.3f, 4.2f, cz1, trim, trim);
+    sbox(x + 8.3f, 0, cz1 - 0.2f, x + 8.5f, 4.2f, cz1, trim, trim);
+    for (int k = -1; k <= 1; k += 2) {
+        float px = x + k * 3.0f;
+        sbox(px - 0.45f, 0, cz1 - 3.0f, px + 0.45f, 1.6f, cz1 - 2.0f, M(L_PLAIN, 0xd8d8d8), M(L_PLAIN, 0xd8d8d8));
+        sbox(px - 0.40f, 1.2f, cz1 - 2.95f, px + 0.40f, 1.55f, cz1 - 2.05f, M(L_PLAIN, 0xb03028), M(L_PLAIN, 0xb03028));
+        add_box(px - 0.45f, 0, cz1 - 3.0f, px + 0.45f, 1.6f, cz1 - 2.0f);
+    }
+}
+
+static void country_church(float x, float z, float w, float d, float h)
+{
+    Mat wall = M(L_STUCCO, 0xe8e0cc), roof = M(L_SHINGLE, 0x5a4a40), cross = M(L_METAL, 0x444444);
+    float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    solid(x0, 0, z0, x1, h, z1, wall, roof);
+    country_gable(x0 - 0.5f, x1 + 0.5f, z0 - 0.5f, z1 + 0.5f, h, w * 0.34f, roof);
+    vfm(GEO_SOLID, 1, x - 1.0f, x + 1.0f, z1 + 0.02f, 0, h * 0.44f, M(L_DOOR, 0x4a382c));
+    vfm(GEO_SOLID, 1, x - w * 0.36f, x - w * 0.22f, z1 + 0.02f, h * 0.36f, h * 0.70f, mf(M(L_WIN_STUCCO, 0xffffff), F_WIN, next_seed()));
+    vfm(GEO_SOLID, 1, x + w * 0.22f, x + w * 0.36f, z1 + 0.02f, h * 0.36f, h * 0.70f, mf(M(L_WIN_STUCCO, 0xffffff), F_WIN, next_seed()));
+    float tx = x + w * 0.30f, tz = z + d * 0.28f;
+    solid(tx - 1.7f, 0, tz - 1.7f, tx + 1.7f, h + 6.0f, tz + 1.7f, wall, roof);
+    country_gable(tx - 1.9f, tx + 1.9f, tz - 1.9f, tz + 1.9f, h + 6.0f, 3.2f, roof);
+    tube(GEO_SOLID, V3(tx, h + 9.2f, tz), V3(tx, h + 13.0f, tz), 1.5f, 0.05f, 8, roof, 1, 3);
+    sbox(tx - 0.07f, h + 13.0f, tz - 0.07f, tx + 0.07f, h + 14.2f, tz + 0.07f, cross, cross);
+    sbox(tx - 0.55f, h + 13.55f, tz - 0.06f, tx + 0.55f, h + 13.68f, tz + 0.06f, cross, cross);
+}
+
+/* The player's house by the starting road: a real room with a desk, chair
+   and laptop. office_* tell the laptop and camera where things are. */
+Vector3 office_seat, office_screen[4];
+float office_yaw;
+bool office_ready;
+
+static void country_home(float x0, float z0)
+{
+    float x1 = x0 + 10, z1 = z0 + 8, h = 3.0f, t = 0.2f, y = SWY, door = x0 + 5;
+    Mat wall = M(L_STUCCO, 0xe6dcc8), roof = M(L_SHINGLE, 0x5a3a30);
+    Mat in = mf(M(L_PLAIN, 0xeee4d2), F_INTER, 0), wood = mf(M(L_PANEL, 0xa8784c), F_INTER, 0);
+    Mat dark = mf(M(L_PLAIN, 0x3a3430), F_INTER, 0), desk = mf(M(L_WOOD, 0x8a6040), F_INTER, 0);
+    Mat cloth = mf(M(L_PLAIN, 0x4a6a8a), F_INTER, 0), rug = mf(M(L_PLAIN, 0x8a4038), F_INTER, 0);
+    Mat lid = mf(M(L_PLAIN, 0x2a2c30), F_INTER, 0), glow = mf(M(L_PLAIN, 0x30486a), F_INTER, 0);
+    solid(x0, 0, z0, x1, h, z0 + t, wall, wall);                       // back
+    solid(x0, 0, z0, x0 + t, h, z1, wall, wall);                       // sides
+    solid(x1 - t, 0, z0, x1, h, z1, wall, wall);
+    solid(x0, 0, z1 - t, door - 0.6f, h, z1, wall, wall);              // front, either side of the door
+    solid(door + 0.6f, 0, z1 - t, x1, h, z1, wall, wall);
+    sbox(door - 0.6f, 2.2f, z1 - t, door + 0.6f, h, z1, wall, wall);
+    country_gable(x0 - 0.4f, x1 + 0.4f, z0 - 0.4f, z1 + 0.4f, h, 2.6f, roof);
+    hq(GEO_GROUND, x0, z0, x1, z1, y + 0.02f, wood);
+    hq(GEO_GROUND, x0, z0, x1, z1, h - 0.02f, in);
+    vfm(GEO_GROUND, 1, x0, x1, z0 + t + 0.01f, y, h, in);
+    vfm(GEO_GROUND, 0, x0, door - 0.6f, z1 - t - 0.01f, y, h, in);
+    vfm(GEO_GROUND, 0, door + 0.6f, x1, z1 - t - 0.01f, y, h, in);
+    vfm(GEO_GROUND, 3, z0, z1, x0 + t + 0.01f, y, h, in);
+    vfm(GEO_GROUND, 2, z0, z1, x1 - t - 0.01f, y, h, in);
+    hq(GEO_GROUND, door - 0.6f, z1, door + 0.6f, z1 + 14, 0.105f, M(L_GRAVEL, 0xb3a68e));
+    hq(GEO_GROUND, x0 + 4, z0 + 2, x0 + 8, z0 + 5, y + 0.03f, rug);
+    hq(GEO_GROUND, x0 + 4.2f, z0 + 3.2f, x0 + 5.8f, z0 + 4.8f, h - 0.03f, mf(M(L_PLAIN, 0xffffff), F_INTER | F_SELF, 3));
+    add_lamp(V3(x0 + 5, h - 0.2f, z0 + 4));
+    /* bookshelf and bed along the walls */
+    solid(x0 + 0.25f, y, z0 + 4.5f, x0 + 0.6f, y + 2.0f, z0 + 6.5f, desk, desk);
+    for (int k = 0; k < 4; k++)
+        sbox(x0 + 0.62f, y + 0.25f + k * 0.45f, z0 + 4.6f, x0 + 0.64f, y + 0.55f + k * 0.45f, z0 + 6.4f, k & 1 ? cloth : rug, dark);
+    solid(x1 - 2.2f, y, z0 + 0.3f, x1 - 0.25f, y + 0.5f, z0 + 2.4f, cloth, cloth);
+    /* desk in the back-left corner, laptop on it, chair facing the back wall */
+    float dx = x0 + 2.2f, dz = z0 + t;
+    solid(dx - 0.8f, y + 0.72f, dz, dx + 0.8f, y + 0.76f, dz + 0.75f, desk, desk);
+    for (int k = 0; k < 4; k++) {
+        float lx = dx + ((k & 1) ? 0.74f : -0.8f), lz = dz + ((k & 2) ? 0.69f : 0);
+        sbox(lx, y, lz, lx + 0.06f, y + 0.72f, lz + 0.06f, dark, dark);
+    }
+    add_box(dx - 0.8f, y, dz, dx + 0.8f, y + 0.76f, dz + 0.75f);
+    float ly = y + 0.76f, lz = dz + 0.22f;
+    sbox(dx - 0.2f, ly, lz, dx + 0.2f, ly + 0.02f, lz + 0.28f, lid, lid);              // keyboard half
+    sbox(dx - 0.2f, ly + 0.02f, lz - 0.02f, dx + 0.2f, ly + 0.27f, lz, lid, lid);       // lid
+    vf(GEO_GROUND, 1, dx - 0.18f, dx + 0.18f, lz + 0.002f, ly + 0.035f, ly + 0.26f, glow, 0, 1, 0, 1);
+    float cz = dz + 1.25f;
+    sbox(dx - 0.24f, y + 0.42f, cz - 0.24f, dx + 0.24f, y + 0.48f, cz + 0.24f, dark, dark);
+    sbox(dx - 0.24f, y + 0.48f, cz + 0.2f, dx + 0.24f, y + 1.0f, cz + 0.25f, dark, dark);
+    sbox(dx - 0.03f, y, cz - 0.03f, dx + 0.03f, y + 0.42f, cz + 0.03f, dark, dark);
+    office_seat = V3(dx, y + 0.48f, cz - 0.05f);
+    office_yaw = PI;
+    float sy0 = ly + 0.035f, sy1 = ly + 0.26f, sz = lz + 0.004f;
+    office_screen[0] = V3(dx - 0.18f, sy1, sz);    // top-left as seen from the chair (facing -z, +x is right)
+    office_screen[1] = V3(dx + 0.18f, sy1, sz);    // top-right
+    office_screen[2] = V3(dx + 0.18f, sy0, sz);    // bottom-right
+    office_screen[3] = V3(dx - 0.18f, sy0, sz);    // bottom-left
+    office_ready = true;
+}
+
+static void country_town_core(int i, int j, int idx)
 {
     Rect r = block_rect(i, j);
-    Mat walk = M(L_SIDEWALK, 0xd2c9b8);
-    Mat grass = M(L_GRASS, 0x6f8d54);
-    hq(GEO_GROUND, r.x0, r.z0, r.x1, r.z1, 0.10f, walk);
-    hq(GEO_GROUND, r.x0 + 14, r.z0 + 14, r.x1 - 14, r.z1 - 14, 0.11f, grass);
-    for (int k = 0; k < 8; k++) {
-        float w = rf(10, 16), d = rf(9, 14), h = rf(4.4f, 7.8f);
-        float x = r.x0 + 16 + (k % 4) * ((r.x1 - r.x0 - 32) / 3.0f);
-        float z = (k < 4 ? r.z0 + 15 : r.z1 - 15) + rf(-3, 3);
-        country_house(x, z, w, d, h, idx + k);
+    float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
+    float w = r.x1 - r.x0, d = r.z1 - r.z0;
+    Mat gravel = M(L_GRAVEL, 0xb3a68e), grass = M(L_GRASS, 0x78945a);
+    hq(GEO_GROUND, r.x0, r.z0, r.x1, r.z1, 0.10f, grass);
+    hq(GEO_GROUND, cx - 4, r.z0, cx + 4, r.z1, 0.105f, gravel);
+    hq(GEO_GROUND, r.x0, cz - 4, r.x1, cz + 4, 0.105f, gravel);
+    hq(GEO_GROUND, cx - 20, cz - 20, cx + 20, cz + 20, 0.11f, gravel);
+
+    static const float fx[4] = { 0.18f, 0.38f, 0.62f, 0.82f };
+    for (int k = 0; k < 4; k++) {
+        country_house(r.x0 + w * fx[k], r.z0 + 16, 10 + rf(0, 4), 9 + rf(0, 3), 4.8f + rf(0, 1.6f), idx + k, false);
+        country_house(r.x0 + w * fx[k], r.z1 - 16, 10 + rf(0, 4), 9 + rf(0, 3), 4.8f + rf(0, 1.6f), idx + k + 4, true);
     }
-    if (idx % 2 == 0) country_barn((r.x0 + r.x1) * 0.5f, (r.z0 + r.z1) * 0.5f, 20, 15, 7);
-    else country_silo((r.x0 + r.x1) * 0.5f, (r.z0 + r.z1) * 0.5f, 15, 3.2f);
-    for (int k = 0; k < 5; k++)
-        country_tree(r.x0 + 20 + k * ((r.x1 - r.x0 - 40) / 4.0f), (r.z0 + r.z1) * 0.5f + rf(-12, 12), rf(6, 10));
-    add_lamp(V3(r.x0 + 8, 5.6f, r.z0 + 8));
-    add_lamp(V3(r.x1 - 8, 5.6f, r.z1 - 8));
+    country_house(r.x1 - 16, cz - 42, 10, 12, 5.2f, idx + 8, false);
+    country_house(r.x1 - 16, cz + 42, 10, 12, 5.2f, idx + 9, false);
+    country_house(r.x0 + 16, cz - 42, 10, 12, 5.2f, idx + 10, false);
+    country_house(r.x0 + 16, cz + 42, 10, 12, 5.2f, idx + 11, false);
+    country_store(cx - 48, cz - 34, 18, 12, 5.6f);
+    country_church(cx + 50, cz - 42, 14, 20, 7.0f);
+    country_water_tower(cx + 44, cz + 40, 16);
+    for (int k = 0; k < 6; k++)
+        country_tree(cx - 28 + (k % 3) * 28, cz - 28 + (k / 3) * 56, rf(6, 9));
+    for (int k = 0; k < 4; k++)
+        add_lamp(V3(cx + ((k & 1) ? 18 : -18), 5.6f, cz + ((k & 2) ? 18 : -18)));
+    bench(cx - 10, cz + 12, true);
+    bench(cx + 10, cz + 12, true);
+    if (i == 5 && j == 5) country_home(r.x0 + 127.5f, r.z1 - 21.4f);
+    country_add_parking(cx + 9, cz - 14, 0, 0);
+    country_add_parking(cx + 9, cz - 4, 0, 0);
+    country_add_parking(cx + 9, cz + 6, 0, 0);
+    country_add_parking(cx - 30, cz - 19, 0, 0);
+}
+
+static void country_town_industry(int i, int j, int idx)
+{
+    Rect r = block_rect(i, j);
+    float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
+    Mat gravel = M(L_GRAVEL, 0xa99b83), grass = M(L_GRASS, 0x6a8750);
+    hq(GEO_GROUND, r.x0, r.z0, r.x1, r.z1, 0.08f, grass);
+    hq(GEO_GROUND, r.x0 + 8, r.z0 + 8, r.x1 - 8, r.z1 - 8, 0.09f, gravel);
+    country_grain_elevator(cx, cz - 16);
+    country_shed(r.x0 + 42, r.z1 - 42, 30, 18, 6.5f);
+    country_silo(r.x0 + 22, r.z1 - 22, 12, 3.0f);
+    for (int k = 0; k < 8; k++) country_bale(r.x1 - 24 - (k % 4) * 3.2f, r.z0 + 22 + (k / 4) * 3.0f, 0.8f);
+    for (int k = 0; k < 3; k++)
+        country_add_parking(r.x0 + 30 + k * 4.0f, r.z1 - 28, 0, 0);
+    add_lamp(V3(r.x0 + 10, 5.6f, r.z1 - 10));
+    add_lamp(V3(r.x1 - 10, 5.6f, r.z0 + 10));
+    (void)idx;
 }
 
 static void country_farm(int i, int j, int idx)
 {
     Rect r = block_rect(i, j);
-    Mat soil = M(L_SAND, 0x9b7d58), row = M(L_GRAVEL, 0x745e44);
-    Mat post = M(L_WOOD, 0xc9bda7), rail = M(L_WOOD, 0xb8aa94);
     float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
-    bool pasture = hf(i, j, 17) < 0.42f;
-    if (!pasture) {
-        hq(GEO_GROUND, r.x0 + 8, r.z0 + 8, r.x1 - 8, r.z1 - 8, -0.012f, soil);
-        for (float z = r.z0 + 14; z < r.z1 - 10; z += 5.5f)
-            hq(GEO_GROUND, r.x0 + 12, z, r.x1 - 12, z + 1.1f, -0.010f, row);
-        if (n_country_fields < 96)
-            country_field_list[n_country_fields++] = (CountryField){ r.x0 + 12, r.z0 + 14, r.x1 - 12, r.z1 - 12 };
-    }
-    country_fence(r, post, rail);
-    if (idx % 3 == 0) {
-        country_barn(r.x0 + 20, r.z0 + 20, 22, 16, 8);
-        country_silo(r.x0 + 44, r.z0 + 20, 14, 3.4f);
-    } else if (idx % 3 == 1) {
-        country_house(cx, cz, 14, 12, 6, idx);
-        for (int k = 0; k < 6; k++) country_tree(r.x1 - 16 - k * 9, r.z0 + 18 + rf(-8, 8), rf(5, 9));
+    float w = r.x1 - r.x0, d = r.z1 - r.z0;
+    int roll = (int)(hf(i, j, 31) * 100.0f);
+    int kind = roll < 32 ? COUNTRY_CORN : roll < 74 ? COUNTRY_PASTURE : COUNTRY_HAY;
+    int axis = hf(i, j, 33) < 0.5f ? 0 : 1;
+    Mat post = M(L_WOOD, 0xc9bda7), rail = M(L_WOOD, 0xb8aa94);
+    Mat gravel = M(L_GRAVEL, 0xb0a48c), yard = M(L_GRAVEL, 0x8f8068);
+    float gate_x = r.x0 + 40;
+    country_fence(r, post, rail, gate_x);
+    hq(GEO_GROUND, gate_x - 3, r.z0 - 4, gate_x + 3, r.z0 + 42, 0.002f, gravel);
+    hq(GEO_GROUND, r.x0 + 8, r.z0 + 8, r.x1 - 8, r.z0 + 40, 0.001f, yard);
+    country_barn(r.x0 + 58, r.z0 + 22, 22, 16, 7);
+    country_silo(r.x0 + 82, r.z0 + 20, 13, 3.2f);
+    country_silo(r.x0 + 90, r.z0 + 20, 10, 2.8f);
+    country_silo(r.x0 + 98, r.z0 + 21, 11, 2.7f);
+    if (idx % 2 == 0) country_house(r.x1 - 34, r.z0 + 24, 14, 12, 6, idx, false);
+    for (int k = 0; k < 5; k++) country_tree(r.x1 - 18 - k * 9, r.z0 + 14 + rf(-3, 3), rf(5, 9));
+    country_mailbox(gate_x + 3.6f, r.z0 - 2.2f);
+    country_add_parking(r.x0 + 44, r.z0 + 40, PI, 1);
+    country_add_parking(r.x0 + 72, r.z0 + 40, PI, 0);
+    /* open gate swung back along the drive */
+    sbox(gate_x + 3.5f, 0, r.z0, gate_x + 3.65f, 1.2f, r.z0 + 4.0f, post, post);
+
+    float fx0 = r.x0 + 14, fx1 = r.x1 - 14, fz0 = r.z0 + 44, fz1 = r.z1 - 14;
+    if (fx1 - fx0 < 20 || fz1 - fz0 < 20) return;
+    if (kind == COUNTRY_CORN) {
+        /* Green rows rather than ploughed dirt: from the air a standing crop
+           should read as a striped green field, not bare soil. */
+        Mat soil = M(L_GRASS, 0x6d7d46), row = M(L_GRASS, 0x4f6234), top = M(L_GRASS, 0x869456);
+        hq(GEO_GROUND, fx0, fz0, fx1, fz1, -0.012f, soil);
+        if (axis == 0) {
+            for (float z = fz0 + 0.94f; z < fz1 - 0.5f; z += 1.375f) {
+                hq(GEO_GROUND, fx0, z - 0.39f, fx1, z + 0.39f, -0.006f, row);
+                hq(GEO_GROUND, fx0, z - 0.07f, fx1, z + 0.07f, -0.004f, top);
+            }
+        } else {
+            for (float x = fx0 + 0.94f; x < fx1 - 0.5f; x += 1.375f) {
+                hq(GEO_GROUND, x - 0.39f, fz0, x + 0.39f, fz1, -0.006f, row);
+                hq(GEO_GROUND, x - 0.07f, fz0, x + 0.07f, fz1, -0.004f, top);
+            }
+        }
+    } else if (kind == COUNTRY_PASTURE) {
+        Mat pasture = M(L_GRASS, 0x7f9a5c), light = M(L_GRASS, 0x8fa86c);
+        hq(GEO_GROUND, fx0, fz0, fx1, fz1, -0.010f, pasture);
+        for (int k = 0; k < 7; k++)
+            hq(GEO_GROUND, fx0 + rf(8, w - 40), fz0 + rf(8, d - 50), fx0 + rf(20, w - 20), fz0 + rf(20, d - 20), -0.006f, light);
+        country_trough(fx1 - 26, fz0 + 20);
+        for (int k = 0; k < 5; k++) country_bale(fx0 + 20 + k * 6.5f, fz1 - 18 + rf(-4, 4), 0.75f);
     } else {
-        for (int k = 0; k < 8; k++)
-            cyl(GEO_SOLID, r.x0 + 18 + k * 8, 0, r.z1 - 18, 1.3f, 0.9f, 9, M(L_WOOD, 0xc2a26a), M(L_WOOD, 0xd6bb85));
+        Mat dry = M(L_GRASS, 0xa9a06a), stripe = M(L_GRASS, 0x8f8757);
+        hq(GEO_GROUND, fx0, fz0, fx1, fz1, -0.010f, dry);
+        if (axis == 0) {
+            for (float z = fz0 + 3; z < fz1 - 3; z += 7.0f)
+                hq(GEO_GROUND, fx0, z, fx1, z + 2.8f, -0.006f, stripe);
+        } else {
+            for (float x = fx0 + 3; x < fx1 - 3; x += 7.0f)
+                hq(GEO_GROUND, x, fz0, x + 2.8f, fz1, -0.006f, stripe);
+        }
+        for (int k = 0; k < 12; k++) country_bale(fx0 + 18 + (k % 6) * 7.0f, fz0 + 22 + (k / 6) * 8.0f, 0.8f);
+    }
+    if (n_country_fields < 160)
+        country_field_list[n_country_fields++] = (CountryField){ fx0, fz0, fx1, fz1, kind, axis };
+    (void)cx; (void)cz;
+}
+
+static void country_power_line(void)
+{
+    Mat wire_mat = M(L_METAL, 0x3a3a3a);
+    float y = SWY + 8.3f;
+    float px = 0, pz = 0;
+    bool have = false;
+    for (float x = -COUNTRY_HALF + 40; x <= COUNTRY_HALF - 40; x += 90) {
+        float z = gz[5] + rhz[5] + 2.5f;
+        power_pole(x, z, true);
+        if (have) wire(V3(px, y, pz), V3(x, y, z), 0.7f, wire_mat);
+        px = x; pz = z; have = true;
+    }
+    have = false;
+    for (float z = -COUNTRY_HALF + 40; z <= COUNTRY_HALF - 40; z += 90) {
+        float x = gx[5] + rhx[5] + 2.5f;
+        power_pole(x, z, false);
+        if (have) wire(V3(px, y, pz), V3(x, y, z), 0.7f, wire_mat);
+        px = x; pz = z; have = true;
     }
 }
 
 static void build_country(void)
 {
+    office_ready = false;
     n_country_fields = 0;
-    ngx = ngz = 9;
-    for (int i = 0; i < 9; i++) {
+    n_country_parking = 0;
+    ngx = ngz = COUNTRY_N;
+    for (int i = 0; i < COUNTRY_N; i++) {
         gx[i] = country_rx[i]; gz[i] = country_rz[i];
-        rhx[i] = rhz[i] = 6.5f;
-        avx[i] = avz[i] = false;
+        bool paved = i == 5;
+        rhx[i] = rhz[i] = paved ? 7.0f : 4.6f;
+        avx[i] = avz[i] = paved;
     }
     country_ground();
     country_roads();
+    country_power_line();
     int town = 0;
-    for (int i = 0; i < 8; i++)
-        for (int j = 0; j < 8; j++) {
-            if (country_town_cell(i, j)) country_town(i, j, town++);
+    for (int i = 0; i < ngx - 1; i++)
+        for (int j = 0; j < ngz - 1; j++) {
+            int role = country_town_role(i, j);
+            if (role == 1) country_town_core(i, j, town++);
+            else if (role == 2) country_town_industry(i, j, town++);
             else country_farm(i, j, i * 8 + j);
         }
     build_lanes();
     build_walk();
     for (int i = 0; i < nlanes; i++) { lanes[i].light = -1; lanes[i].stop = 0; }
-    hospital_pos = V3(gx[2], 0, gz[2] + 9);
-    police_pos = V3(gx[6], 0, gz[6] + 9);
-    fprintf(stderr, "country: %d fields, %d lanes, %d walk nodes, limits +/-%.0f m\n",
-            n_country_fields, nlanes, nwalk, COUNTRY_HALF);
+    hospital_pos = V3(gx[5] + 9, 0, gz[5] + 9);
+    police_pos = V3(gx[5] + 9, 0, gz[5] + 9);
+    fprintf(stderr, "country: %d fields, %d lanes, %d walk nodes, %d towns, limits +/-%.0f m\n",
+            n_country_fields, nlanes, nwalk, 5, COUNTRY_HALF);
 }
 
 int country_fields(CountryField *out, int max)
@@ -3310,6 +3651,12 @@ int country_fields(CountryField *out, int max)
     return n;
 }
 
+int country_parking(CountryParking *out, int max)
+{
+    int n = n_country_parking < max ? n_country_parking : max;
+    if (out && n > 0) memcpy(out, country_parking_list, (size_t)n * sizeof *out);
+    return n;
+}
 
 // ---------------------------------------------------------------- offline OSM city
 

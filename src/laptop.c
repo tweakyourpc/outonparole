@@ -1,0 +1,527 @@
+/* The home office laptop: sit at the desk and use real programs from this
+   computer on the in-game screen. Programs run inside a private hidden X
+   display (Xvfb) that the game owns; its framebuffer file is mapped and shown
+   on the laptop, and the real mouse and keyboard are passed through with
+   XTest. Nothing appears on the real desktop, and files the programs save are
+   real files. Laptop input never reaches the game's Input, so session
+   recordings hold no keystrokes. */
+#include "game.h"
+#include "rlgl.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LW 1280
+#define LH 800
+#define DOCK 40
+#define XH (LH - DOCK)
+
+static bool seated, focus, rt_ready, show_desk = true;
+static RenderTexture2D rt;
+static Vector2 quad[4];        // screen corners on the game window, TL TR BR BL
+static bool quad_ok;
+static Vector2 cur;            // pointer on the laptop screen, laptop pixels
+static bool cur_in;
+static Vector3 cam_p, cam_t;
+static float cam_f;
+static const char *status = "";
+
+typedef struct { char name[24]; char path[512]; int pid; unsigned long win; } App;
+static App apps[30];
+static int napps, front = -1;
+
+static Rectangle tile_rect(int i)
+{
+    int col = i % 7, row = i / 7;
+    return (Rectangle){ 66 + col * 164, 172 + row * 128, 150, 116 };
+}
+
+#ifdef __linux__
+#include <dirent.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+typedef struct {
+    int x, y, width, height, border_width, depth;
+    void *visual; unsigned long root;
+    int klass, bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under; unsigned long colormap; int map_installed, map_state;
+    long all_event_masks, your_event_mask, do_not_propagate_mask;
+    int override_redirect; void *screen;
+} XWA;
+
+static struct {
+    void *(*open)(const char *);
+    int (*flush)(void *);
+    unsigned char (*keycode)(void *, unsigned long);
+    int (*key)(void *, unsigned, int, unsigned long);
+    int (*button)(void *, unsigned, int, unsigned long);
+    int (*motion)(void *, int, int, int, unsigned long);
+    int (*tree)(void *, unsigned long, unsigned long *, unsigned long *, unsigned long **, unsigned *);
+    int (*attrs)(void *, unsigned long, XWA *);
+    int (*moveresize)(void *, unsigned long, int, int, unsigned, unsigned);
+    int (*raise)(void *, unsigned long);
+    int (*xfree)(void *);
+    void *(*on_error)(int (*)(void *, void *));
+    unsigned long (*root)(void *);
+} X;
+static void *dpy;
+static int xvfb = -1, disp;
+static char fbdir[256], home[256], docs[300];
+static unsigned char *fb;
+static size_t fb_len;
+static long fb_off, fb_bpl;
+static Texture2D xtex;
+static unsigned char pix[LW * XH * 4];
+static float wm_s, grab_s;
+
+static int ignore_x_error(void *d, void *e) { (void)d; (void)e; return 0; }
+
+static bool load_x(void)
+{
+    static int tried;
+    if (tried++) return X.open != NULL;
+    void *x11 = dlopen("libX11.so.6", RTLD_NOW), *xt = dlopen("libXtst.so.6", RTLD_NOW);
+    if (!x11 || !xt) return false;
+    X.flush = dlsym(x11, "XFlush"); X.keycode = dlsym(x11, "XKeysymToKeycode");
+    X.key = dlsym(xt, "XTestFakeKeyEvent"); X.button = dlsym(xt, "XTestFakeButtonEvent");
+    X.motion = dlsym(xt, "XTestFakeMotionEvent"); X.tree = dlsym(x11, "XQueryTree");
+    X.attrs = dlsym(x11, "XGetWindowAttributes"); X.moveresize = dlsym(x11, "XMoveResizeWindow");
+    X.raise = dlsym(x11, "XRaiseWindow"); X.xfree = dlsym(x11, "XFree");
+    X.on_error = dlsym(x11, "XSetErrorHandler"); X.root = dlsym(x11, "XDefaultRootWindow");
+    X.open = dlsym(x11, "XOpenDisplay");
+    return X.open && X.flush && X.keycode && X.key && X.button && X.motion && X.tree && X.attrs &&
+           X.moveresize && X.raise && X.xfree && X.on_error && X.root;
+}
+
+static void quit_laptop(void)
+{
+    for (int i = 0; i < napps; i++) if (apps[i].pid > 0) kill(-apps[i].pid, SIGTERM);
+    if (xvfb > 0) { kill(xvfb, SIGTERM); waitpid(xvfb, NULL, 0); xvfb = -1; }
+    if (fbdir[0]) { char f[300]; snprintf(f, sizeof f, "%s/Xvfb_screen0", fbdir); unlink(f); rmdir(fbdir); }
+}
+
+static void find_apps(void)
+{
+    const char *h = getenv("HOME");
+    snprintf(home, sizeof home, "%s", h ? h : "/tmp");
+    snprintf(docs, sizeof docs, "%s/Documents/Out on Parole", home);
+    static const char *browsers[] = { "/usr/bin/google-chrome", "/usr/bin/chromium", "/snap/bin/chromium" };
+    for (int i = 0; i < 3; i++)
+        if (access(browsers[i], X_OK) == 0) {
+            apps[napps] = (App){ "", "", 0, 0 };
+            snprintf(apps[napps].name, 24, "%s", i ? "Chromium" : "Chrome");
+            snprintf(apps[napps++].path, 512, "%s", browsers[i]);
+            break;
+        }
+    char dir[300];
+    snprintf(dir, sizeof dir, "%s/Applications", home);
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) && napps < 30) {
+        const char *dot = strstr(e->d_name, ".AppImage");
+        if (!dot || dot[9]) continue;
+        App *a = &apps[napps++];
+        *a = (App){ "", "", 0, 0 };
+        snprintf(a->path, sizeof a->path, "%s/%s", dir, e->d_name);
+        /* "artcraft-launcher-0.3.2-linux.AppImage" -> "ArtCraft Launcher" */
+        int n = 0;
+        bool up = true;
+        for (const char *c = e->d_name; c < dot && n < 23; c++) {
+            if ((*c == '-' || *c == '_') && c[1] >= '0' && c[1] <= '9') break;
+            if (*c == '-' || *c == '_') { a->name[n++] = ' '; up = true; continue; }
+            a->name[n++] = (char)(up && *c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+            up = false;
+        }
+        for (char *craft = strstr(a->name, "craft"); craft; craft = strstr(craft + 1, "craft")) *craft = 'C';
+    }
+    if (d) closedir(d);
+    for (int i = 0; i < napps; i++) {       // "ArtCraft Launcher" starts ArtCraft; hide the bare app
+        char want[32];
+        snprintf(want, sizeof want, "%s Launcher", apps[i].name);
+        for (int k = 0; k < napps; k++)
+            if (k != i && !strcmp(apps[k].name, want)) { apps[i--] = apps[--napps]; break; }
+    }
+    for (int i = 1; i < napps; i++)        // Chrome first, the rest by name
+        for (int k = i; k > 1 && strcmp(apps[k - 1].name, apps[k].name) > 0; k--) {
+            App t = apps[k]; apps[k] = apps[k - 1]; apps[k - 1] = t;
+        }
+}
+
+extern char **environ;
+
+/* fork + execve with everything prepared beforehand: the game has other
+   threads (audio, radio, the GL driver's), so the child must not touch
+   malloc or the environment before exec, or it can hang holding their locks.
+   Inherited descriptors (GL, sound, the real X connection) are closed. */
+static int spawn(char *const argv[], const char *dir, bool app)
+{
+    static char *envp[600];
+    static char dsp[24];
+    int n = 0;
+    if (app) {
+        snprintf(dsp, sizeof dsp, "DISPLAY=:%d", disp);
+        envp[n++] = dsp;
+        envp[n++] = "XDG_SESSION_TYPE=x11";
+        envp[n++] = "GDK_BACKEND=x11";
+        envp[n++] = "QT_QPA_PLATFORM=xcb";
+    }
+    static const char *drop[] = { "DISPLAY=", "WAYLAND_DISPLAY=", "WAYLAND_SOCKET=", "XDG_SESSION_TYPE=", "GDK_BACKEND=", "QT_QPA_PLATFORM=" };
+    for (char **e = environ; *e && n < 598; e++) {
+        bool skip = false;
+        for (int k = 0; app && k < 6; k++) skip |= !strncmp(*e, drop[k], strlen(drop[k]));
+        if (!skip) envp[n++] = *e;
+    }
+    envp[n] = NULL;
+    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    int pid = fork();
+    if (pid == 0) {
+        if (app) setsid();
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (dir && chdir(dir) != 0) { /* stay where we are */ }
+        if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); }
+        for (int fd = 3; fd < 1024; fd++) close(fd);
+        execve(argv[0], argv, envp);
+        _exit(127);
+    }
+    if (null >= 0) close(null);
+    return pid > 0 ? pid : 0;
+}
+
+static void start_display(void)
+{
+    if (xvfb > 0 || access("/usr/bin/Xvfb", X_OK) != 0) { if (xvfb <= 0) status = "Install Xvfb to use real programs"; return; }
+    for (disp = 70; disp < 99; disp++) {
+        char lock[64];
+        snprintf(lock, sizeof lock, "/tmp/.X%d-lock", disp);
+        if (access(lock, F_OK) != 0) break;
+    }
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    snprintf(fbdir, sizeof fbdir, "%s/oop-laptop-%d", run ? run : "/tmp", (int)getpid());
+    mkdir(fbdir, 0700);
+    char d[16], geo[32];
+    snprintf(d, sizeof d, ":%d", disp);
+    snprintf(geo, sizeof geo, "%dx%dx24", LW, XH);
+    char *argv[] = { "/usr/bin/Xvfb", d, "-screen", "0", geo, "-fbdir", fbdir, "-nolisten", "tcp", NULL };
+    xvfb = spawn(argv, NULL, false);
+    if (xvfb <= 0) { xvfb = -1; status = "Could not start the laptop display"; return; }
+    atexit(quit_laptop);
+    Image im = GenImageColor(LW, XH, BLACK);
+    xtex = LoadTextureFromImage(im);
+    UnloadImage(im);
+    status = "Starting...";
+}
+
+static unsigned be32(const unsigned char *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+static void attach(void)
+{
+    if (fb || xvfb <= 0) return;
+    char f[300];
+    snprintf(f, sizeof f, "%s/Xvfb_screen0", fbdir);
+    int fd = open(f, O_RDONLY);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 4096) { close(fd); return; }
+    void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) return;
+    fb = m; fb_len = (size_t)st.st_size;
+    fb_off = be32(fb) + be32(fb + 76) * 12;   // header, then the colormap
+    fb_bpl = be32(fb + 48);
+    if (load_x()) {
+        char d[16];
+        snprintf(d, sizeof d, ":%d", disp);
+        X.on_error(ignore_x_error);
+        dpy = X.open(d);
+    }
+    status = dpy ? "" : "Could not reach the laptop display";
+}
+
+static void launch(int i)
+{
+    if (i < 0 || i >= napps || !dpy) return;
+    App *a = &apps[i];
+    front = i;
+    show_desk = false;
+    if (a->pid > 0) return;                 // already open: the window manager raises it
+    mkdir(docs, 0755);
+    char prof[340];
+    /* a snap browser may only write under ~/snap, not hidden folders in home */
+    if (!strncmp(a->path, "/snap/", 6)) snprintf(prof, sizeof prof, "--user-data-dir=%s/snap/chromium/common/outonparole-laptop", home);
+    else snprintf(prof, sizeof prof, "--user-data-dir=%s/.local/share/outonparole/laptop-chrome", home);
+    char *web[] = { a->path, prof, "--ozone-platform=x11", "--no-first-run", "--no-default-browser-check",
+                    "--window-position=0,0", "--window-size=1280,760", "--disable-gpu", NULL };
+    char *plain[] = { a->path, NULL };
+    a->pid = spawn(strstr(a->path, "chrom") ? web : plain, docs, true);
+    a->win = 0;
+}
+
+/* The smallest window manager that works: big windows are fitted to the
+   screen, new windows belong to the program launched last, and the program in
+   front gets raised. Menus and tooltips (override-redirect) are left alone. */
+static void manage(void)
+{
+    for (int i = 0; i < napps; i++)
+        if (apps[i].pid > 0 && waitpid(apps[i].pid, NULL, WNOHANG) == apps[i].pid) {
+            apps[i].pid = 0; apps[i].win = 0;
+            if (front == i) { front = -1; show_desk = true; }
+        }
+    if (!dpy) return;
+    unsigned long r, parent, *kids = NULL;
+    unsigned n = 0;
+    if (!X.tree(dpy, X.root(dpy), &r, &parent, &kids, &n)) return;
+    for (unsigned k = 0; k < n; k++) {
+        XWA wa;
+        if (!X.attrs(dpy, kids[k], &wa) || wa.override_redirect || wa.map_state != 2) continue;
+        if (wa.x < 0 || wa.y < 0 || wa.x + wa.width > LW || wa.y + wa.height > XH)
+            X.moveresize(dpy, kids[k], 0, 0, wa.width < LW ? wa.width : LW, wa.height < XH ? wa.height : XH);
+        bool owned = false;
+        for (int i = 0; i < napps; i++) owned |= apps[i].win == kids[k];
+        if (!owned && front >= 0 && apps[front].pid > 0 && !apps[front].win) apps[front].win = kids[k];
+    }
+    if (kids) X.xfree(kids);
+    if (front >= 0 && apps[front].win) X.raise(dpy, apps[front].win);
+    X.flush(dpy);
+}
+
+static void grab(void)
+{
+    if (!fb || fb_off + fb_bpl * XH > (long)fb_len) return;
+    for (int y = 0; y < XH; y++) {
+        const unsigned char *s = fb + fb_off + (long)y * fb_bpl;
+        unsigned char *o = pix + (size_t)y * LW * 4;
+        for (int x = 0; x < LW; x++, s += 4, o += 4) { o[0] = s[2]; o[1] = s[1]; o[2] = s[0]; o[3] = 255; }
+    }
+    UpdateTexture(xtex, pix);
+}
+
+static unsigned long keysym(int k)
+{
+    if (k >= 32 && k <= 126) return (unsigned long)(k >= 'A' && k <= 'Z' ? k + 32 : k);
+    if (k >= KEY_F1 && k <= KEY_F9) return 0xffbeUL + (unsigned long)(k - KEY_F1);
+    static const int ray[] = { KEY_ESCAPE, KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_INSERT, KEY_DELETE, KEY_RIGHT,
+                               KEY_LEFT, KEY_DOWN, KEY_UP, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_HOME, KEY_END,
+                               KEY_CAPS_LOCK, KEY_LEFT_SHIFT, KEY_LEFT_CONTROL, KEY_LEFT_ALT, KEY_LEFT_SUPER,
+                               KEY_RIGHT_SHIFT, KEY_RIGHT_CONTROL, KEY_RIGHT_ALT, KEY_KP_ENTER };
+    static const unsigned short xs[] = { 0xff1b, 0xff0d, 0xff09, 0xff08, 0xff63, 0xffff, 0xff53, 0xff51, 0xff54,
+                                         0xff52, 0xff55, 0xff56, 0xff50, 0xff57, 0xffe5, 0xffe1, 0xffe3, 0xffe9,
+                                         0xffeb, 0xffe2, 0xffe4, 0xffea, 0xff8d };
+    for (int i = 0; i < (int)(sizeof ray / sizeof *ray); i++) if (ray[i] == k) return xs[i];
+    return 0;
+}
+
+static void pass_input(bool over_app)
+{
+    if (!dpy) return;
+    static Vector2 last = { -1, -1 };
+    if (over_app && (cur.x != last.x || cur.y != last.y)) { X.motion(dpy, -1, (int)cur.x, (int)cur.y, 0); last = cur; }
+    static const int mb[3] = { MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT };
+    for (int b = 0; b < 3; b++) {
+        if (over_app && IsMouseButtonPressed(mb[b])) X.button(dpy, (unsigned)b + 1, 1, 0);
+        if (IsMouseButtonReleased(mb[b])) X.button(dpy, (unsigned)b + 1, 0, 0);
+    }
+    float wheel = GetMouseWheelMove();
+    if (over_app && wheel != 0) {
+        unsigned b = wheel > 0 ? 4 : 5;
+        for (int k = 0; k < (int)fminf(fabsf(wheel) * 3, 9); k++) { X.button(dpy, b, 1, 0); X.button(dpy, b, 0, 0); }
+    }
+    for (int k = 32; k < 349; k++) {
+        bool down = IsKeyPressed(k), up = IsKeyReleased(k);
+        if (!down && !up) continue;
+        unsigned long ks = keysym(k);
+        unsigned char kc = ks ? X.keycode(dpy, ks) : 0;
+        if (kc) X.key(dpy, kc, down, 0);
+    }
+    X.flush(dpy);
+}
+#else
+static void find_apps(void) { status = "Real programs need the Linux build"; }
+static void start_display(void) {}
+static void attach(void) {}
+static void manage(void) {}
+static void grab(void) {}
+static void launch(int i) { (void)i; }
+static void pass_input(bool over_app) { (void)over_app; }
+static Texture2D xtex;
+static void *dpy;
+#endif
+
+bool laptop_seated(void) { return seated; }
+
+bool laptop_sit(Vector3 p)
+{
+    if (!office_ready || seated) return false;
+    float dx = p.x - office_seat.x, dz = p.z - office_seat.z;
+    if (dx * dx + dz * dz > 1.6f * 1.6f) return false;
+    static bool found;
+    if (!found) { find_apps(); found = true; }
+    start_display();
+    seated = true;
+    focus = false;
+    cam_p = cam.position; cam_t = cam.target; cam_f = cam.fovy;
+    return true;
+}
+
+void laptop_stand(void) { seated = false; quad_ok = false; }
+
+void laptop_launch(const char *name)
+{
+    for (int i = 0; i < 30 && !dpy; i++) { attach(); if (!dpy) WaitTime(0.1); }
+    for (int i = 0; i < napps; i++) if (!strcmp(apps[i].name, name)) launch(i);
+}
+
+/* Over the shoulder while working, or close up with F10, eased like a camera move. */
+bool laptop_camera(Vector3 *pos, Vector3 *target, float *fov, float dt)
+{
+    if (!seated) return false;
+    Vector3 c = Vector3Scale(Vector3Add(Vector3Add(office_screen[0], office_screen[1]),
+                                        Vector3Add(office_screen[2], office_screen[3])), 0.25f);
+    Vector3 f = { sinf(office_yaw), 0, cosf(office_yaw) }, r = { -f.z, 0, f.x };   // r: the sitter's right
+    Vector3 wp, wt = c;
+    float wf;
+    if (focus) {
+        wp = Vector3Subtract(c, Vector3Scale(f, 0.45f));
+        wf = 31;
+    } else {
+        wp = Vector3Add(office_seat, (Vector3){ r.x * 0.44f - f.x * 1.15f, 0.92f, r.z * 0.44f - f.z * 1.15f });
+        wt = Vector3Add(c, Vector3Scale(r, -0.05f));
+        wf = 19;
+    }
+    float k = 1 - expf(-dt * (focus ? 5.0f : 2.2f));
+    cam_p = Vector3Lerp(cam_p, wp, k);
+    cam_t = Vector3Lerp(cam_t, wt, k);
+    cam_f += (wf - cam_f) * k;
+    *pos = cam_p; *target = cam_t; *fov = cam_f;
+    return true;
+}
+
+static bool unproject(Vector2 m, Vector2 *uv)
+{
+    /* the quad is drawn as triangles TL-BL-BR and TL-BR-TR; invert whichever holds m */
+    static const int tri[2][3] = { { 0, 3, 2 }, { 0, 2, 1 } };
+    static const Vector2 tuv[4] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+    for (int t = 0; t < 2; t++) {
+        Vector2 a = quad[tri[t][0]], b = quad[tri[t][1]], c = quad[tri[t][2]];
+        float d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+        if (fabsf(d) < 1e-3f) continue;
+        float l0 = ((b.y - c.y) * (m.x - c.x) + (c.x - b.x) * (m.y - c.y)) / d;
+        float l1 = ((c.y - a.y) * (m.x - c.x) + (a.x - c.x) * (m.y - c.y)) / d, l2 = 1 - l0 - l1;
+        if (l0 < -0.001f || l1 < -0.001f || l2 < -0.001f) continue;
+        Vector2 ua = tuv[tri[t][0]], ub = tuv[tri[t][1]], uc = tuv[tri[t][2]];
+        *uv = (Vector2){ ua.x * l0 + ub.x * l1 + uc.x * l2, ua.y * l0 + ub.y * l1 + uc.y * l2 };
+        return true;
+    }
+    return false;
+}
+
+/* Called in place of the game's input while seated. Only F12 (stand up)
+   becomes game input, so recordings and replays never see what is typed. */
+Input laptop_input(void)
+{
+    Input in = { 0 };
+    if (IsKeyPressed(KEY_F12)) { in.hit = BTN_ENTER; return in; }
+    if (IsKeyPressed(KEY_F10)) focus = !focus;
+    Vector2 uv;
+    cur_in = quad_ok && unproject(GetMousePosition(), &uv);
+    if (cur_in) cur = (Vector2){ uv.x * LW, uv.y * LH };
+    bool over_app = cur_in && cur.y < XH && !show_desk;
+    if (cur_in && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (cur.y >= XH) {
+            if (cur.x < 140) show_desk = true;
+            for (int i = 0, n = 0; i < napps; i++)
+                if (apps[i].pid > 0 && cur.x >= 150 + n * 150 && cur.x < 290 + n++ * 150) launch(i);
+        } else if (show_desk) {
+            for (int i = 0; i < napps; i++) if (CheckCollisionPointRec(cur, tile_rect(i))) launch(i);
+        }
+    }
+    if (!show_desk) pass_input(over_app);
+    return in;
+}
+
+static void draw_desktop(void)
+{
+    DrawRectangleGradientV(0, 0, LW, XH, (Color){ 22, 44, 58, 255 }, (Color){ 46, 74, 62, 255 });
+    DrawText("Home office", 66, 56, 44, (Color){ 240, 236, 226, 255 });
+    DrawText("Real programs from this computer. Files save to Documents/Out on Parole.", 68, 112, 20, (Color){ 200, 214, 210, 255 });
+    for (int i = 0; i < napps; i++) {
+        Rectangle t = tile_rect(i);
+        bool hot = cur_in && CheckCollisionPointRec(cur, t);
+        DrawRectangleRounded(t, 0.12f, 6, hot ? (Color){ 255, 255, 255, 60 } : (Color){ 255, 255, 255, 26 });
+        Color ic = { (unsigned char)(90 + (i * 53) % 140), (unsigned char)(110 + (i * 97) % 120), (unsigned char)(150 + (i * 31) % 90), 255 };
+        DrawRectangleRounded((Rectangle){ t.x + 47, t.y + 12, 56, 56 }, 0.25f, 6, ic);
+        DrawText(TextFormat("%c", apps[i].name[0]), (int)t.x + 64, (int)t.y + 22, 36, WHITE);
+        int fs = MeasureText(apps[i].name, 18) > 140 ? 14 : 18, w = MeasureText(apps[i].name, fs);
+        DrawText(apps[i].name, (int)(t.x + (t.width - w) / 2), (int)t.y + 80, fs, (Color){ 236, 236, 230, 255 });
+        if (apps[i].pid > 0) DrawCircle((int)(t.x + t.width / 2), (int)t.y + 106, 4, (Color){ 120, 220, 160, 255 });
+    }
+    if (!napps && !status[0]) DrawText("No programs found in ~/Applications", 72, 200, 24, WHITE);
+    DrawText(status, 72, XH - 54, 20, (Color){ 255, 214, 140, 255 });
+    DrawText("Programs close when you quit the game, so save your work.", 72, XH - 28, 18, (Color){ 170, 184, 180, 255 });
+}
+
+void laptop_update_screen(void)
+{
+    if (!seated) return;
+    if (!rt_ready) { rt = LoadRenderTexture(LW, LH); rt_ready = true; }
+#ifdef __linux__
+    attach();
+    if ((wm_s -= GetFrameTime()) <= 0) { manage(); wm_s = 0.5f; }
+    if ((grab_s -= GetFrameTime()) <= 0 && !show_desk) { grab(); grab_s = 1 / 30.0f; }
+#endif
+    BeginTextureMode(rt);
+    if (show_desk || !dpy) draw_desktop();
+    else DrawTexture(xtex, 0, 0, WHITE);
+    DrawRectangle(0, XH, LW, DOCK, (Color){ 16, 18, 22, 255 });
+    DrawRectangle(8, XH + 6, 124, DOCK - 12, show_desk ? (Color){ 70, 110, 150, 255 } : (Color){ 44, 48, 56, 255 });
+    DrawText("Desktop", 30, XH + 11, 20, WHITE);
+    for (int i = 0, n = 0; i < napps; i++) {
+        if (apps[i].pid <= 0) continue;
+        int x = 150 + n++ * 150;
+        DrawRectangle(x, XH + 6, 140, DOCK - 12, i == front && !show_desk ? (Color){ 70, 110, 150, 255 } : (Color){ 44, 48, 56, 255 });
+        DrawText(apps[i].name, x + 10, XH + 11, 20, WHITE);
+    }
+    DrawText("F10 closer   F12 stand up", LW - 290, XH + 12, 18, (Color){ 160, 170, 176, 255 });
+    if (cur_in && (show_desk || cur.y >= XH)) DrawCircleV(cur, 5, (Color){ 255, 255, 255, 220 });
+    EndTextureMode();
+}
+
+void laptop_draw(int w, int h)
+{
+    if (!seated) {
+        Vector3 pp = peds[PLAYER].pos;
+        float dx = pp.x - office_seat.x, dz = pp.z - office_seat.z;
+        if (office_ready && peds[PLAYER].car < 0 && dx * dx + dz * dz < 1.6f * 1.6f) {
+            const char *t = "F: use the laptop";
+            DrawText(t, (w - MeasureText(t, 24)) / 2, h * 2 / 3, 24, RAYWHITE);
+        }
+        return;
+    }
+    if (!rt_ready) return;
+    quad_ok = true;
+    for (int i = 0; i < 4; i++) {
+        Vector3 d = Vector3Subtract(office_screen[i], cam.position);
+        if (Vector3DotProduct(d, Vector3Subtract(cam.target, cam.position)) <= 0) quad_ok = false;
+        quad[i] = GetWorldToScreenEx(office_screen[i], cam, w, h);
+    }
+    if (!quad_ok) return;
+    rlSetTexture(rt.texture.id);
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(255, 255, 255, 255);
+    rlTexCoord2f(0, 1); rlVertex2f(quad[0].x, quad[0].y);
+    rlTexCoord2f(0, 0); rlVertex2f(quad[3].x, quad[3].y);
+    rlTexCoord2f(1, 0); rlVertex2f(quad[2].x, quad[2].y);
+    rlTexCoord2f(0, 1); rlVertex2f(quad[0].x, quad[0].y);
+    rlTexCoord2f(1, 0); rlVertex2f(quad[2].x, quad[2].y);
+    rlTexCoord2f(1, 1); rlVertex2f(quad[1].x, quad[1].y);
+    rlEnd();
+    rlSetTexture(0);
+}

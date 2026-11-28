@@ -7,6 +7,7 @@
 Ped peds[MAX_PEDS];
 
 #define WALKERS 45
+#define COUNTRY_WALKERS 8
 #define SPEED_WALK 1.5f
 #define SPEED_JOG 3.5f
 #define SPEED_SPRINT 5.8f
@@ -398,6 +399,7 @@ static void try_enter(int i)
 {
     Ped *p = &peds[i];
     Priv *v = &pv[i];
+    if (i == PLAYER) rural_claim(p->pos);
     int ci = car_near(p->pos, DOOR_REACH_M);
     if (ci < 0 || !cars[ci].used || cars[ci].health <= 0 || fabsf(car_speed(&cars[ci])) > 9) return;
     const CarModel *m = &car_models[cars[ci].model];
@@ -565,7 +567,10 @@ static void player_foot(const Input *in, float dt)
         locomote(PLAYER, hs, v->crouch, back);
     }
     foot_steps(PLAYER);
-    if ((in->hit & BTN_ENTER) && v->grounded && v->exit_cd <= 0 && !water) try_enter(PLAYER);
+    if ((in->hit & BTN_ENTER) && v->grounded && v->exit_cd <= 0 && !water) {
+        try_enter(PLAYER);
+        if (p->state != PS_ENTERING && (rural_mount(p->pos) || laptop_sit(p->pos))) v->exit_cd = 0.4f;
+    }
 }
 
 static void player_car(const Input *in, float dt)
@@ -614,6 +619,51 @@ static void player_tick(const Input *in0, float dt)
         int ci = p->car;
         if (cars[ci].used) { Vector3 up = { 0, 5, 0 }; leave_car(PLAYER, false); ped_damage(PLAYER, 40, up, -1, -1); }
         else { p->car = -1; p->state = PS_IDLE; }
+    }
+    if (laptop_seated()) {
+        if (p->state != PS_IDLE && p->state != PS_WALK) laptop_stand();
+        else if (in->hit & BTN_ENTER) {
+            laptop_stand();
+            Vector3 r = { -cosf(office_yaw), 0, sinf(office_yaw) };
+            p->pos = Vector3Add(office_seat, Vector3Scale(r, 0.75f));
+            p->pos.y = ground_y(p->pos.x, p->pos.z);
+            world_push(&p->pos, 0.32f, 1.75f);
+            v->exit_cd = 0.4f;
+        } else {
+            p->pos = (Vector3){ office_seat.x, office_seat.y - SEAT_DROP, office_seat.z };
+            p->yaw = office_yaw;
+            p->vel = (Vector3){ 0 };
+            p->state = PS_IDLE;
+            v->grounded = true;
+            v->speed = 0;
+            anim_to(PLAYER, A_DRIVE, 0);
+            v->rate = 0.35f;
+            return;
+        }
+    }
+    Vector3 seat;
+    float ry;
+    if (p->state != PS_IDLE && p->state != PS_WALK) rural_dismount();   // thrown, shot or arrested
+    else if (rural_ride(in, &seat, &ry, dt)) {
+        Vector3 left = { cosf(ry), 0, -sinf(ry) };
+        if ((in->hit & BTN_ENTER) && v->exit_cd <= 0) {
+            rural_dismount();
+            p->pos = Vector3Add(seat, Vector3Scale(left, 1.1f));
+            p->pos.y = ground_y(p->pos.x, p->pos.z);
+            world_push(&p->pos, 0.32f, 1.75f);
+            p->vel = (Vector3){ 0 };
+            v->exit_cd = 0.4f;
+        } else {
+            p->pos = (Vector3){ seat.x, seat.y - SEAT_DROP, seat.z };
+            p->yaw = ry;
+            p->vel = (Vector3){ 0 };
+            v->grounded = true;
+            v->speed = 0;
+            p->state = PS_IDLE;
+            anim_to(PLAYER, A_DRIVE, 0);
+            v->rate = 0.35f;
+            return;
+        }
     }
     switch (p->state) {
     case PS_IDLE: case PS_WALK:
@@ -967,8 +1017,38 @@ static void crowd(void)
         if (!dead) count++;
     }
     int want = boot_ticks < 100 ? 8 : 2;
-    for (int k = 0; k < want && count < WALKERS; k++)
+    int cap = country_active ? COUNTRY_WALKERS : WALKERS;
+    for (int k = 0; k < want && count < cap; k++)
         if (spawn_walker(boot_ticks < 100)) count++;
+}
+
+/* Tornado: people near it are pushed along, then knocked down and carried
+   up inside the core as ragdolls until it lets them go. */
+void peds_wind(float dt)
+{
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped *p = &peds[i];
+        if (!p->used || p->car >= 0 || (i == PLAYER && camera_drone_active())) continue;
+        Vector3 w;
+        float lift = tornado_wind(p->pos, &w);
+        if (w.x * w.x + w.z * w.z < 9) continue;
+        Priv *v = &pv[i];
+        if (v->rag_on) {
+            v->rag_sleep = false;
+            v->rag_s = fminf(v->rag_s, 4);
+            if (p->state == PS_RAGDOLL) v->down_s = fmaxf(v->down_s, 1.0f);
+            for (int k = 0; k < 11; k++) {
+                Vector3 vel = Vector3Scale(Vector3Subtract(p->rag[k], p->rag_prev[k]), 1 / DT);
+                Vector3 a = { (w.x - vel.x) * 0.8f, p->rag[k].y < 28 ? lift * 16 : 0, (w.z - vel.z) * 0.8f };
+                p->rag[k] = Vector3Add(p->rag[k], Vector3Scale(a, dt * DT));
+            }
+        } else if (lift > 0.2f || w.x * w.x + w.z * w.z > 22 * 22) {
+            ped_damage(i, 10, (Vector3){ w.x * 0.4f, 9, w.z * 0.4f }, -1, -1);
+        } else {
+            p->pos.x += w.x * 0.12f * dt;
+            p->pos.z += w.z * 0.12f * dt;
+        }
+    }
 }
 
 static void player_init(void)

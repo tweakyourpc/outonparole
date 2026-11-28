@@ -1,0 +1,336 @@
+{
+ "title": "Out on Parole",
+ "kind": "showreel",
+ "format": {
+  "width": 1920,
+  "height": 1080,
+  "fps": 30
+ },
+ "style": {
+  "accent": "#ff9a3c",
+  "background": "#07090d",
+  "titles": "rise",
+  "transitions": "cinematic",
+  "pushIn": 3,
+  "showcase3d": false,
+  "stage": "fullbleed",
+  "quality": "final",
+  "titleHold": 3.2
+ },
+ "timing": "content",
+ "music": {
+  "source": "procedural",
+  "mood": "drive",
+  "volumeDb": -8
+ },
+ "captions": {
+  "mode": "none"
+ },
+ "credits": {
+  "enabled": true,
+  "title": "Out on Parole",
+  "secondsPerLine": 0.38,
+  "lines": [
+   [
+    "Out on Parole"
+   ],
+   [
+    "Original game",
+    "shaydex"
+   ],
+   [
+    "Real-city edition",
+    "Christopher Davis, with Codex and Claude"
+   ],
+   [
+    "Engine and libraries"
+   ],
+   [
+    "raylib 6.2",
+    "Ramon Santamaria and contributors"
+   ],
+   [
+    "GLFW and glad 2",
+    "windows, input and OpenGL loading"
+   ],
+   [
+    "stb_vorbis, stb_image",
+    "Sean Barrett"
+   ],
+   [
+    "FFmpeg",
+    "radio streams and capture"
+   ],
+   [
+    "Maps and data"
+   ],
+   [
+    "OpenStreetMap contributors",
+    "streets and buildings (ODbL)"
+   ],
+   [
+    "Overpass API",
+    "map downloads"
+   ],
+   [
+    "Open-Meteo and GeoNames",
+    "city search"
+   ],
+   [
+    "Radio Browser",
+    "local radio directory"
+   ],
+   [
+    "Paul Schlyter",
+    "the Moon's orbit"
+   ],
+   [
+    "Vertex City",
+    "real-city design reference"
+   ],
+   [
+    "Art and sound"
+   ],
+   [
+    "Quaternius",
+    "characters, animations, guns"
+   ],
+   [
+    "Kenney",
+    "cars and sound effects"
+   ],
+   [
+    "comrade1280",
+    "passenger cars"
+   ],
+   [
+    "kazuma, Poly Pizza",
+    "police helicopter"
+   ],
+   [
+    "OpenGameArt sound artists",
+    "CC0 sound effects"
+   ],
+   [
+    "Tools"
+   ],
+   [
+    "Blender",
+    "car and character pipeline"
+   ],
+   [
+    "Python, NumPy, Tk",
+    "asset tools and city picker"
+   ],
+   [
+    "Trailer"
+   ],
+   [
+    "Showrig",
+    "storyboard and score"
+   ],
+   [
+    "FilmCraft and EffectCraft",
+    "edit and titles (ArtCraft)"
+   ],
+   [
+    "",
+    "Thank you to everyone who builds in the open."
+   ]
+  ]
+ },
+ "scenes": [
+  {
+   "id": "open",
+   "kind": "segment",
+   "title": "Out on Parole",
+   "tagline": "A small open-world crime game in real cities",
+   "duration": 7,
+   "shots": [
+    {
+     "file": "media/aerial-day.mp4",
+     "in": 0.6,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "any-city",
+   "kind": "segment",
+   "title": "Any city on Earth",
+   "tagline": "Real OpenStreetMap streets, downloaded once and played offline",
+   "duration": 5.5,
+   "shots": [
+    {
+     "file": "media/london.mp4",
+     "in": 0.4,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "streets",
+   "kind": "segment",
+   "title": "Walk it. Drive it.",
+   "tagline": "Every street and every corner of the district",
+   "duration": 9,
+   "shots": [
+    {
+     "file": "media/onfoot.mp4",
+     "in": 1.0,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    },
+    {
+     "file": "media/drive-day.mp4",
+     "in": 2.5,
+     "weight": 1.4,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "detail",
+   "kind": "segment",
+   "title": "Street-level detail",
+   "tagline": "Corner signals, street signs and traffic that stops on red",
+   "duration": 7,
+   "shots": [
+    {
+     "file": "media/junction.mp4",
+     "in": 0.6,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sky",
+   "kind": "segment",
+   "title": "A real sky",
+   "tagline": "Sun, Moon and stars for your city and date",
+   "duration": 7,
+   "shots": [
+    {
+     "file": "media/timelapse.mp4",
+     "in": 0.4,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "weather",
+   "kind": "segment",
+   "title": "Weather that matters",
+   "tagline": "Rain on the streets, less grip on the road",
+   "duration": 6,
+   "shots": [
+    {
+     "file": "media/rain-night.mp4",
+     "in": 2.0,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "heat",
+   "kind": "segment",
+   "title": "Don't get caught",
+   "tagline": "Every crime raises the heat",
+   "duration": 9,
+   "shots": [
+    {
+     "file": "media/chase.mp4",
+     "in": 3.6,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "views",
+   "kind": "segment",
+   "title": "See it differently",
+   "tagline": "Normal, ASCII, pixel and cyber views",
+   "duration": 10,
+   "shots": [
+    {
+     "file": "media/views.mp4",
+     "in": 1.6,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "cyber",
+   "kind": "segment",
+   "title": "A city made of data",
+   "tagline": "Cyber view, inspired by Grow Now! Games' ASCII City",
+   "duration": 4.5,
+   "shots": [
+    {
+     "file": "media/skyline-cyber.mp4",
+     "in": 0.3,
+     "weight": 1,
+     "fit": "fill",
+     "provenance": {
+      "licence": "Own gameplay capture, all rights reserved",
+      "credit": "Out on Parole gameplay. Map data © OpenStreetMap contributors (ODbL)"
+     }
+    }
+   ]
+  },
+  {
+   "id": "credits",
+   "kind": "credits"
+  },
+  {
+   "id": "outro",
+   "kind": "outro",
+   "title": "Out on Parole",
+   "tagline": "Pick a city. Hit the streets.",
+   "duration": 4
+  }
+ ]
+}

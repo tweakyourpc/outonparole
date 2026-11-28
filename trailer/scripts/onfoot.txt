@@ -1,0 +1,8 @@
+# On foot: sprinting across the square at dusk.
+0.1 hours 17.4
+0.2 timescale 0
+0.5 hold sprint
+0.5 move 0 1
+0.6 look 0.15 0
+2.0 look 0 0
+8 end

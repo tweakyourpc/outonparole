@@ -31,7 +31,8 @@ typedef struct {
 // ---- assets (tools/pack.py -> build/assets.c, unpacked by pack.c)
 
 enum { CAR_SEDAN, CAR_COMPACT, CAR_HATCH, CAR_MINIVAN, CAR_PICKUP, CAR_SUV, CAR_WAGON, CAR_OFFROAD,
-       CAR_COP, CAR_TAXI, CAR_MODELS };
+       CAR_COP, CAR_TAXI, CAR_TRACTOR, CAR_COMBINE, CAR_MODELS };
+#define CAR_PACKED (CAR_TAXI + 1)   // models in the asset pack; farm machines are built by rural.c
 
 typedef struct {
     Mesh body;            // colors.rgb baked albedo, colors.a = CM_* material
@@ -95,7 +96,7 @@ void pose_matrices(const Quaternion *rot, Vector3 hips, Matrix *out);    // loca
 // ---- world (world.c): the city, its graphs and static collision
 
 #define WORLD_HALF 640.0f
-#define COUNTRY_HALF 900.0f
+#define COUNTRY_HALF 1600.0f
 
 typedef struct { Vector3 p, n; float t; int kind, id; } Hit;
 enum { HIT_NONE, HIT_WORLD, HIT_CAR, HIT_PED };
@@ -120,6 +121,9 @@ extern Lane *lanes; extern int nlanes;
 extern WalkNode *walk; extern int nwalk;
 extern Shop *shops; extern int nshops;
 extern Vector3 hospital_pos, police_pos;
+extern Vector3 office_seat, office_screen[4];   // the home office chair and the laptop screen corners TL TR BR BL
+extern float office_yaw;
+extern bool office_ready;
 
 // optional offline OSM-backed city; NULL keeps the procedural world
 extern const char *real_city_path;
@@ -128,8 +132,13 @@ extern long long real_city_time;   // unix seconds for the simulated date's loca
 extern int real_city_active;
 extern int country_active;         // default procedural rural world; OSM stays behind --city
 
-typedef struct { float x0, z0, x1, z1; } CountryField;
+enum { COUNTRY_CORN, COUNTRY_PASTURE, COUNTRY_HAY, COUNTRY_KIND_COUNT };
+
+typedef struct { float x0, z0, x1, z1; int kind, axis; } CountryField;
 int  country_fields(CountryField *out, int max);
+
+typedef struct { Vector3 p; float yaw; int kind; } CountryParking;   /* kind 0 car, 1 tractor */
+int  country_parking(CountryParking *out, int max);
 
 void world_build(uint32_t seed);
 Vector4 world_limits(void);                     // x min, z min, x max, z max
@@ -150,6 +159,12 @@ void world_draw(int pass);                      // called by render.c
 void rural_init(uint32_t seed);                 // farms, livestock, tractors and corn
 void rural_tick(float dt);
 void rural_draw(int pass);
+void rural_stats(int *alive, int *cut, int *livestock, int *tractors, int *combines);
+bool rural_push(Vector3 *p, float radius);
+int  rural_claim(Vector3 p);                    // farm tractor/combine near p becomes a parked car; its index or -1
+bool rural_mount(Vector3 p);                    // climb onto a horse or cow within reach
+bool rural_ride(const Input *in, Vector3 *seat, float *yaw, float dt);   // false when not riding
+void rural_dismount(void);
 
 // ---- cars (car.c)
 
@@ -288,6 +303,27 @@ void fx_tracer(Vector3 a, Vector3 b);
 void fx_shake(float amount);
 void fx_tick(float dt);
 void fx_draw(int pass);
+
+// ---- home office laptop (laptop.c): real host programs on the in-game screen
+
+bool laptop_seated(void);
+bool laptop_sit(Vector3 p);                     // sit if p is at the office chair
+void laptop_stand(void);
+void laptop_launch(const char *name);           // scripts: open a program by its tile name
+bool laptop_camera(Vector3 *pos, Vector3 *target, float *fov, float dt);
+Input laptop_input(void);                       // replaces the game's input while seated
+void laptop_update_screen(void);                // before any frame is drawn
+void laptop_draw(int w, int h);                 // after the scene, before the HUD
+
+// ---- tornado (tornado.c): one funnel roams the map while the weather is "tornado"
+
+typedef struct { Vector3 p, dir; float power, age; } Tornado;
+extern Tornado tornado;                         // power 0 when there is none
+void tornado_tick(float dt);
+float tornado_wind(Vector3 p, Vector3 *wind);   // swirl velocity at p; returns lift 0..1
+const char *compass(Vector3 d);                 // "N", "NE", ... for a world direction
+void cars_wind(float dt);
+void peds_wind(float dt);
 
 // ---- rendering (render.c)
 

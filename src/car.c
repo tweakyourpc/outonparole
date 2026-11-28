@@ -35,7 +35,7 @@ static const Tune tune[CAR_MODELS] = {
     [CAR_SEDAN] = { 52, 5.2f, 1.10f }, [CAR_COMPACT] = { 42, 4.4f, 1.10f }, [CAR_HATCH] = { 45, 4.8f, 1.10f },
     [CAR_MINIVAN] = { 38, 3.6f, 1.00f }, [CAR_PICKUP] = { 41, 4.0f, 1.00f }, [CAR_SUV] = { 44, 4.2f, 1.05f },
     [CAR_WAGON] = { 48, 4.6f, 1.10f }, [CAR_OFFROAD] = { 40, 4.0f, 1.05f }, [CAR_COP] = { 58, 6.0f, 1.15f },
-    [CAR_TAXI] = { 47, 4.8f, 1.10f },
+    [CAR_TAXI] = { 47, 4.8f, 1.10f }, [CAR_TRACTOR] = { 12, 2.6f, 1.25f }, [CAR_COMBINE] = { 8, 1.6f, 1.20f },
 };
 
 static const float gear_frac[5] = { 0.22f, 0.40f, 0.58f, 0.78f, 1.02f };
@@ -166,6 +166,9 @@ static int random_model(void)
     static const int tab[] = { CAR_SEDAN, CAR_SEDAN, CAR_SEDAN, CAR_COMPACT, CAR_COMPACT, CAR_HATCH, CAR_HATCH, CAR_HATCH,
                                CAR_WAGON, CAR_WAGON, CAR_MINIVAN, CAR_PICKUP, CAR_PICKUP, CAR_SUV, CAR_SUV, CAR_OFFROAD,
                                CAR_TAXI, CAR_SEDAN, CAR_HATCH, CAR_COMPACT };
+    static const int rural[] = { CAR_PICKUP, CAR_PICKUP, CAR_PICKUP, CAR_PICKUP, CAR_OFFROAD, CAR_OFFROAD,
+                                 CAR_SUV, CAR_SUV, CAR_WAGON, CAR_SEDAN, CAR_COMPACT, CAR_MINIVAN };
+    if (country_active) return rural[rnd() % (sizeof rural / sizeof *rural)];
     return tab[rnd() % (sizeof tab / sizeof *tab)];
 }
 
@@ -1442,22 +1445,36 @@ void cars_city_start(void)
     int best = -1;
     float distance = 1e9f;
     Vector3 start = {0}, pos = {0}, dir = {0};
+    int model = country_active ? CAR_PICKUP : CAR_COMPACT;
     for (int i = 0; i < nlanes; i++) {
         Lane *l = &lanes[i];
         if (l->len < 24 || !l->nnext) continue;
         Vector3 at = Vector3Lerp(l->a, l->b, 0.5f);
         float d = at.x * at.x + at.z * at.z;
+        if (country_active) {
+            /* out on a farm road, a short drive from the market town */
+            float dx = at.x - 120.0f, dz = at.z - 120.0f;
+            d = dx * dx + dz * dz;
+        }
         Vector4 bounds = world_limits();
         if (d >= distance || at.x < bounds.x + 30 || at.x > bounds.z - 30 || at.z < bounds.y + 30 || at.z > bounds.w - 30) continue;
         Vector3 f = norm2(Vector3Subtract(l->b, l->a));
         float yaw = atan2f(f.x, f.z);
-        if (!spot_free(at, yaw, CAR_COMPACT, 0.5f)) continue;
         Vector3 p = Vector3Add(at, V(f.z * 2.6f, 0, -f.x * 2.6f));
+        if (country_active) {
+            /* Lanes sit 1.75 m right of the road centre. Park the pickup on the
+               shoulder and stand the player on the verge beyond it, clear of traffic. */
+            if (l->speed > 15) continue;
+            Vector3 right = V(-f.z, 0, f.x);
+            at = Vector3Add(at, Vector3Scale(right, 1.95f));
+            p = Vector3Add(at, Vector3Scale(right, 3.3f));
+        }
+        if (!spot_free(at, yaw, model, 0.5f)) continue;
         if (world_push(&p, 0.4f, 1.8f)) continue;
         best = i; distance = d; start = at; pos = p; dir = f;
     }
     if (best < 0) { fprintf(stderr, "city start: no clear car-sized road found\n"); return; }
-    int ci = car_spawn(CAR_COMPACT, start, atan2f(dir.x, dir.z), AI_PARKED);
+    int ci = car_spawn(model, start, atan2f(dir.x, dir.z), AI_PARKED);
     if (ci < 0) return;
     peds[PLAYER].pos = pos;
     peds[PLAYER].yaw = cam_yaw = atan2f(dir.x, dir.z);
@@ -1512,6 +1529,22 @@ static bool try_spawn_traffic(Vector3 around, float rmin)
 static bool try_spawn_parked(Vector3 around, float rmin, float rmax)
 {
     if (nlanes <= 0) return false;
+    if (country_active) {
+        CountryParking spots[256];
+        int ns = country_parking(spots, 256);
+        for (int k = 0; k < 16 && ns > 0; k++) {
+            CountryParking *sp = &spots[rnd() % (uint32_t)ns];
+            if (sp->kind != 0) continue;
+            float dist = len2(Vector3Subtract(sp->p, around));
+            if (dist < rmin || dist > rmax) continue;
+            int model = random_model();
+            if (!spot_free(sp->p, sp->yaw, model, 0.6f)) continue;
+            if (in_view(sp->p, 90) && dist > 25) continue;
+            int ci = car_spawn(model, sp->p, sp->yaw, AI_PARKED);
+            return ci >= 0;
+        }
+        return false;
+    }
     for (int tries = 0; tries < 30; tries++) {
         int l = (int)(rnd() % (uint32_t)nlanes);
         Lane *L = &lanes[l];
@@ -1546,16 +1579,18 @@ static void manage_population(void)
     if (!nlanes) return;
     Vector3 pf = focus();
     bool initial = !popped || ticks < 90;
+    int target = country_active ? 6 : TRAFFIC_TARGET;
     int nt = count_ai(AI_TRAFFIC);
-    int budget = initial ? 5 : (ticks % 4 == 0 ? 1 : 0);
-    for (int k = 0; k < budget && nt < TRAFFIC_TARGET; k++)
-        if (try_spawn_traffic(pf, initial ? 25 : 40)) nt++;
+    int budget = initial ? (country_active ? 1 : 5) : (ticks % 4 == 0 ? 1 : 0);
+    for (int k = 0; k < budget && nt < target; k++)
+        if (try_spawn_traffic(pf, initial ? 40 : 70)) nt++;
     int np = 0;
     for (int i = 0; i < MAX_CARS; i++)
         if (cars[i].used && cars[i].ai == AI_PARKED && len2(Vector3Subtract(cars[i].pos, pf)) < 200) np++;
-    int pb = initial ? 3 : (ticks % 8 == 0 ? 1 : 0);
-    for (int k = 0; k < pb && np < PARKED_TARGET; k++)
-        if (try_spawn_parked(pf, initial ? 10 : 70, initial ? 100 : 190)) np++;
+    int parked_target = country_active ? 28 : PARKED_TARGET;
+    int pb = initial ? (country_active ? 6 : 3) : (ticks % 8 == 0 ? 1 : 0);
+    for (int k = 0; k < pb && np < parked_target; k++)
+        if (try_spawn_parked(pf, initial ? 10 : 70, initial ? 220 : 420)) np++;
     popped = true;
 
     // despawn far or wedged cars when nobody is looking
@@ -1664,6 +1699,25 @@ static void maybe_sleep(int ci, float dt)
         x->still_s += dt;
         if (x->still_s > 1.0f) { x->asleep = true; c->vel = V(0, 0, 0); c->angvel = V(0, 0, 0); }
     } else x->still_s = 0;
+}
+
+/* Tornado: drag towards the swirl, which beats tyre grip near the core, and
+   lift inside it, so cars slide, then rise, spin and are flung out. */
+void cars_wind(float dt)
+{
+    for (int i = 0; i < MAX_CARS; i++) {
+        Car *c = &cars[i];
+        Vector3 w;
+        float lift = c->used ? tornado_wind(c->pos, &w) : 0;
+        if (!c->used || w.x * w.x + w.z * w.z < 16) continue;
+        wake(i);
+        float k = 0.35f * (1 + lift * 3);
+        c->vel.x += (w.x - c->vel.x) * k * dt;
+        c->vel.z += (w.z - c->vel.z) * k * dt;
+        if (c->pos.y < 35) c->vel.y += lift * 17 * dt;
+        c->angvel = Vector3Add(c->angvel, V(frand(-2, 2) * lift * dt, 3 * lift * dt, frand(-2, 2) * lift * dt));
+        c->health -= 25 * lift * dt;
+    }
 }
 
 #ifdef CAR_TEST
@@ -1871,9 +1925,11 @@ void cars_draw(int pass)
             bool left = m->wheel_pos[w].x > 0;
             float steer = 0;
             if (w < 2) steer = -ex[i].steer_s * lock_of(c, fabsf(car_speed(c)));
-            Matrix spin = MatrixRotateX(left ? c->wheel_spin[w] : -c->wheel_spin[w]);
+            /* tractors have small front wheels, combines small rear ones */
+            float ws = (c->model == CAR_TRACTOR && w < 2) ? 0.56f : (c->model == CAR_COMBINE && w >= 2) ? 0.7f : 1;
+            Matrix spin = MatrixMultiply(MatrixScale(ws, ws, ws), MatrixRotateX(left ? c->wheel_spin[w] : -c->wheel_spin[w]));
             Matrix yaw = MatrixRotateY(steer + (left ? 0 : PI));
-            Matrix t = MatrixTranslate(m->wheel_pos[w].x, m->wheel_r + c->wheel_comp[w], m->wheel_pos[w].z);
+            Matrix t = MatrixTranslate(m->wheel_pos[w].x, m->wheel_r * ws + c->wheel_comp[w], m->wheel_pos[w].z);
             Matrix W = MatrixMultiply(MatrixMultiply(MatrixMultiply(spin, yaw), t), M);
             if (!getenv("CAR_NOWHEEL")) draw_mesh(m->wheel, W, wt, MAT_CAR);
         }

@@ -104,6 +104,7 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "face")) { cam_yaw = peds[PLAYER].yaw = c->x; }
         else if (!strcmp(c->cmd, "respawn")) respawn(!strcmp(c->arg, "hospital") ? hospital_pos : police_pos);
         else if (!strcmp(c->cmd, "flight")) camera_drone_set(c->x != 0);
+        else if (!strcmp(c->cmd, "laptop")) laptop_launch(c->arg);
         else if (!strcmp(c->cmd, "view")) render_view = view_named(c->arg);
         else if (!strcmp(c->cmd, "quit")) { quit_requested = true; exit_code = EXIT_QUIT_APP; return false; }
         else if (!strncmp(c->cmd, "drone", 5)) drone_cmd(c->cmd, c->v);
@@ -249,6 +250,7 @@ static void tick(const Input *in)
 
     world_tick(DT);
     env_tick(DT);
+    tornado_tick(DT);
     Input parked = { .held = peds[PLAYER].car >= 0 ? BTN_JUMP : 0 };
     peds_tick(camera_drone_active() ? &parked : in, DT);
     cars_tick(DT);
@@ -346,9 +348,9 @@ static void save_shot(RenderTexture2D rt)
            camera_drone_active(), cam.position.x, cam.position.y, cam.position.z, render_view_name(), car_easy_driving, p->health);
     printf("sky %s: lat=%.5f lon=%.5f sun=%.4f moon=%.4f\n", shot_name, real_sky_latitude(), real_sky_longitude(), real_sky_altitude_deg(), real_sky_moon_light());
     if (country_active) {
-        int alive, cut, livestock, tractors;
-        rural_stats(&alive, &cut, &livestock, &tractors);
-        printf("rural %s: corn=%d+%d livestock=%d tractors=%d\n", shot_name, alive, cut, livestock, tractors);
+        int alive, cut, livestock, tractors, combines;
+        rural_stats(&alive, &cut, &livestock, &tractors, &combines);
+        printf("rural %s: corn=%d+%d livestock=%d tractors=%d combines=%d\n", shot_name, alive, cut, livestock, tractors, combines);
     }
     if (p->car >= 0) {
         Car *c = &cars[p->car];
@@ -416,7 +418,7 @@ int main(int argc, char **argv)
     }
     env_init();
     if (!env_set_weather(weather_name, 1) || !isfinite(clock_rate) || clock_rate < 0 || clock_rate > 6000) {
-        fprintf(stderr, "use --weather clear|overcast|rain|fog and --time-scale 0..6000\n");
+        fprintf(stderr, "use --weather clear|overcast|rain|fog|tornado and --time-scale 0..6000\n");
         return 1;
     }
     env_clock_rate = clock_rate;
@@ -507,10 +509,12 @@ int main(int argc, char **argv)
             if (seconds > 0 && game_s >= seconds) break;
 
             if (record || want_shot) {
+                laptop_update_screen();
                 BeginTextureMode(rt);
                 render_frame(shot_w, shot_h);
+                laptop_draw(shot_w, shot_h);
                 debug_draw();
-                if (!hide_hud) hud_draw(shot_w, shot_h);
+                if (!hide_hud && !laptop_seated()) hud_draw(shot_w, shot_h);
                 EndTextureMode();
                 if (record) rec_frame(&rec, rt.texture.id);
                 if (want_shot) { save_shot(rt); want_shot = false; }
@@ -528,7 +532,7 @@ int main(int argc, char **argv)
 
         // frames and ticks don't line up, so input piles up until a tick eats it
         static Input pending;
-        Input now = read_input();
+        Input now = laptop_seated() ? laptop_input() : read_input();
         pending.mx = now.mx; pending.my = now.my; pending.held = now.held;
         pending.lx += now.lx; pending.ly += now.ly; pending.hit |= now.hit;
         acc += fminf(GetFrameTime(), 0.1f);
@@ -540,14 +544,16 @@ int main(int argc, char **argv)
             acc -= DT;
         }
         /* raylib's EnableCursor recentres the pointer, so only call it on entering the menu. */
-        if (mode == MODE_PAUSE) { if (IsCursorHidden()) EnableCursor(); }
+        if (mode == MODE_PAUSE || laptop_seated()) { if (IsCursorHidden()) EnableCursor(); }
         else if (!IsCursorHidden()) DisableCursor();
         if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
 
+        laptop_update_screen();
         BeginDrawing();
         render_frame(GetScreenWidth(), GetScreenHeight());
+        laptop_draw(GetScreenWidth(), GetScreenHeight());
         debug_draw();
-        if (!hide_hud || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
+        if ((!hide_hud && !laptop_seated()) || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
         EndDrawing();
         if (!live_ready) { fprintf(stderr, "ready: interactive frame\n"); live_ready = true; }
     }

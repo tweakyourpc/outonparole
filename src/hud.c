@@ -447,6 +447,10 @@ static void environment_panel(float S)
     DrawRectangle((int)M, (int)y, (int)(380 * S), (int)(100 * S), (Color){ 6, 8, 12, 190 });
     char line[96];
     snprintf(line, sizeof line, "SIM WEATHER  %s%s", env_weather_name(), env_wetness > 0.5f ? " / WET ROADS" : "");
+    if (tornado.power > 0.05f) {
+        Vector3 d = Vector3Subtract(tornado.p, camera_focus());
+        snprintf(line, sizeof line, "SIM WEATHER  TORNADO %d M %s", (int)sqrtf(d.x * d.x + d.z * d.z), compass(d));
+    }
     text(line, M + 12 * S, y + 8 * S, 13 * S, INK, 0);
     int minutes = (int)(day_hours * 60) % 1440;
     char rate[20];
@@ -528,6 +532,14 @@ static void radar(int w, int h, float S)
         DrawCircleV(p, 7 * S, (Color){ 8, 10, 14, 230 });
         if (i == 0) shield(p, 4 * S, 4.6f * S, COPBLUE, COPBLUE, true);
         else cross(p, 4 * S, 2.4f * S, INK);
+    }
+
+    if (tornado.power > 0.05f) {
+        Vector2 p = to_screen(&v, tornado.p);
+        float d = Vector2Distance(p, c);
+        if (d > R - 10 * S) p = Vector2Add(c, Vector2Scale(Vector2Subtract(p, c), (R - 10 * S) / d));
+        DrawCircleV(p, 8 * S, (Color){ 8, 10, 14, 230 });
+        DrawRing(p, 3 * S, 6 * S, t * 400, t * 400 + 270, 12, (Color){ 235, 120, 60, 255 });
     }
 
     for (int i = 0; i < MAX_MARKERS; i++) {

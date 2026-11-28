@@ -17,8 +17,10 @@ procedural city is also available there.
 
 The picker starts in **Drone** mode. Fly with **WASD** and the mouse, **Space**
 to rise, **Ctrl** to descend, and **Shift** to boost. **F5** switches between
-flight and your parked character. **F6** cycles normal, pixel, ASCII and cyber views;
-the HUD stays sharp in every view. Mode and view can also be chosen before launch.
+flight and your parked character. The view follows how sober Cash is (see
+**staying sober** below); **F6** switches between that and a fixed normal, pixel,
+ASCII or cyber view. The HUD stays sharp in every view. Mode and view can also be
+chosen before launch.
 
 **Tab** tunes local internet radio. When you press Play, the picker asks
 [Radio Browser](https://www.radio-browser.info/) for stations within 150 km of
@@ -123,8 +125,34 @@ Xvfb; programs close when the game quits.
 WASD move / drive, mouse aim, LMB shoot, F get in/out, shift sprint, space jump / handbrake,
 R reload, Q/E weapons, C crouch, H horn, M map, V camera, tab radio, esc pause. Gamepad works too.
 F3 changes weather, F4 changes clock speed, and [ / ] shifts the hour.
-F5 toggles drone flight, F6 changes the view (normal, pixel, ASCII, cyber), F7 switches mouse / key steering, F8 changes driving assistance,
+F5 toggles drone flight, F6 changes the view (auto, normal, pixel, ASCII, cyber), F7 switches mouse / key steering, F8 changes driving assistance,
 and Ctrl+Q quits the game and picker.
+
+### staying sober
+
+Cash's one parole rule is to stay out of trouble. Drinks and smoke break it, and
+they change how he sees the world:
+
+| how he is | view | from |
+|---|---|---|
+| sober | normal | |
+| buzzed | pixel | a beer, a joint, anything |
+| drunk or high | ASCII | a few drinks or a couple of joints |
+| super stoned | cyber | only weed: edibles or a lot of joints |
+
+The buzz wears off with time and the view steps back down one level at a time,
+flickering between the two views as it changes. The HUD shows the level and how
+long until it eases. Drinking slows his reactions and makes him weave on foot and
+drift at the wheel; super stoned he also drives slowly.
+
+Get it from your late uncle's liquor cabinet by the farmhouse door (free), the
+general stores in country towns, and in cities Lucky Liquor, The Salty Dog bar
+and Green Leaf. Stand at the counter: Q/E pick, F buys.
+
+A cop who sees him driving drunk or high adds to the wanted level, and every few
+minutes his parole officer calls for a random check. Fail it and the ankle monitor
+tells the police where he is. A night in the cells or the hospital sobers him up.
+With F6 set to a fixed view, the view stays put whatever he has had.
 
 ## real city fork
 

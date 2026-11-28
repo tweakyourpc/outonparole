@@ -1,4 +1,5 @@
 #include "game.h"
+#include "buzz.h"
 #include "ped.h"
 #include "environment.h"
 #include "real_sky.h"
@@ -32,7 +33,12 @@ uint32_t rnd(void)
 float frand(float a, float b) { return a + (b - a) * (rnd() >> 8) * (1.0f / 16777216.0f); }
 
 // scripted input: "<seconds> <cmd> [args]" per line, for tests and footage
-typedef struct { float t; char cmd[16]; char arg[48]; float x, y, v[7]; } Cue;
+typedef struct {
+    float t; char cmd[16]; char arg[48]; float x, y, v[7];
+#ifdef COPS_TEST
+    char rest[112];   // everything after the command, for trailer cues with paths
+#endif
+} Cue;
 static Cue *cues;
 static int ncues, next_cue;
 static Input script_in;
@@ -65,6 +71,9 @@ static void load_script(const char *path)
         sscanf(line, "%*f %*s %47s", c.arg);
         sscanf(line, "%*f %*s %f %f", &c.x, &c.y);
         sscanf(line, "%*f %*s %f %f %f %f %f %f %f", &c.v[0], &c.v[1], &c.v[2], &c.v[3], &c.v[4], &c.v[5], &c.v[6]);
+#ifdef COPS_TEST
+        sscanf(line, "%*f %*s %111[^\n]", c.rest);
+#endif
         cues[ncues++] = c;
     }
     fclose(f);
@@ -86,11 +95,83 @@ static int view_named(const char *v)
     return VIEW_NORMAL;
 }
 
+#ifdef COPS_TEST
+/* Trailer cues. "origin seat|door|player|X Z" makes later teleport, walkto and
+   drone positions relative to that point (door: the house's front door).
+   "walkto X Z [PACE]" walks the player there (pace 0.55 is a stroll, 1 a jog).
+   "near KIND [DIST]" stands the player DIST m from the nearest tractor,
+   combine, cow, horse or the tornado, facing it. lap* cues drive the laptop. */
+static Vector3 tr_origin, tr_to;
+static bool tr_walk;
+static float tr_pace;
+
+static bool trailer_cue(const Cue *c)
+{
+    if (!strcmp(c->cmd, "origin")) {
+        Vector3 door = { office_seat.x + 2.8f, 0, office_seat.z + 6.6f };
+        tr_origin = !strcmp(c->arg, "seat") ? office_seat : !strcmp(c->arg, "door") ? door
+                  : !strcmp(c->arg, "player") ? peds[PLAYER].pos : (Vector3){ c->x, 0, c->y };
+        tr_origin.y = 0;
+        printf("trailer origin %s: %.2f %.2f\n", c->arg, tr_origin.x, tr_origin.z);
+        return true;
+    }
+    if (!strcmp(c->cmd, "teleport")) {
+        peds[PLAYER].pos = (Vector3){ c->x + tr_origin.x, 0, c->y + tr_origin.z };
+        peds[PLAYER].vel = (Vector3){ 0 };
+        return true;
+    }
+    if (!strcmp(c->cmd, "walkto")) {
+        tr_to = (Vector3){ c->v[0] + tr_origin.x, 0, c->v[1] + tr_origin.z };
+        tr_pace = c->v[2] > 0 ? c->v[2] : 0.55f;
+        tr_walk = true;
+        return true;
+    }
+    if (!strcmp(c->cmd, "drone") || !strcmp(c->cmd, "dronemove")) {
+        float v[7];
+        memcpy(v, c->v, sizeof v);
+        int o = !strcmp(c->cmd, "dronemove");
+        v[o] += tr_origin.x; v[o + 2] += tr_origin.z; v[o + 3] += tr_origin.x; v[o + 5] += tr_origin.z;
+        drone_cmd(c->cmd, v);
+        return true;
+    }
+    if (!strcmp(c->cmd, "near")) {
+        Vector3 at;
+        float yaw, dist = 2.5f;
+        sscanf(c->rest, "%*s %f", &dist);
+        Ped *p = &peds[PLAYER];
+        if (!rural_find(c->arg, p->pos, &at, &yaw)) { fprintf(stderr, "script: no %s nearby\n", c->arg); return true; }
+        Vector3 away = { sinf(yaw + PI * 0.5f), 0, cosf(yaw + PI * 0.5f) };   /* beside it, not in its path */
+        p->pos = (Vector3){ at.x + away.x * dist, 0, at.z + away.z * dist };
+        p->vel = (Vector3){ 0 };
+        cam_yaw = p->yaw = atan2f(at.x - p->pos.x, at.z - p->pos.z);
+        printf("trailer near %s: at %.1f %.1f, player %.1f %.1f\n", c->arg, at.x, at.z, p->pos.x, p->pos.z);
+        return true;
+    }
+    if (!strncmp(c->cmd, "lap", 3) && strcmp(c->cmd, "laptop")) return laptop_script(c->cmd, c->rest);
+    return false;
+}
+
+static void trailer_steer(void)
+{
+    if (!tr_walk) return;
+    Ped *p = &peds[PLAYER];
+    float dx = tr_to.x - p->pos.x, dz = tr_to.z - p->pos.z, d = hypotf(dx, dz);
+    if (d < 0.3f) { tr_walk = false; script_in.mx = script_in.my = 0; return; }
+    float pace = fmaxf(tr_pace * fminf(1, d / 0.9f), 0.2f);
+    dx /= d; dz /= d;
+    script_in.my = (dx * sinf(cam_yaw) + dz * cosf(cam_yaw)) * pace;
+    script_in.mx = (-dx * cosf(cam_yaw) + dz * sinf(cam_yaw)) * pace;
+}
+#endif
+
 static bool script_step(Input *in)
 {
     script_tap = 0;
     while (next_cue < ncues && cues[next_cue].t <= script_s + 1e-4f) {
         Cue *c = &cues[next_cue++];
+#ifdef COPS_TEST
+        if (trailer_cue(c)) continue;
+#endif
         if (!strcmp(c->cmd, "move")) { script_in.mx = c->x; script_in.my = c->y; }
         else if (!strcmp(c->cmd, "look")) { script_look_x = c->x; script_look_y = c->y; }
         else if (!strcmp(c->cmd, "hold")) script_in.held |= btn_bit(c->arg);
@@ -105,11 +186,17 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "respawn")) respawn(!strcmp(c->arg, "hospital") ? hospital_pos : police_pos);
         else if (!strcmp(c->cmd, "flight")) camera_drone_set(c->x != 0);
         else if (!strcmp(c->cmd, "laptop")) laptop_launch(c->arg);
-        else if (!strcmp(c->cmd, "view")) render_view = view_named(c->arg);
+        else if (!strcmp(c->cmd, "view")) render_view = view_pref = !strcmp(c->arg, "auto") ? -1 : view_named(c->arg);
+        else if (!strcmp(c->cmd, "sober")) buzz_pass(c->x);
+        else if (!strcmp(c->cmd, "drink")) buzz_take(!strcmp(c->arg, "whiskey") ? DOSE_WHISKEY : !strcmp(c->arg, "joint") ? DOSE_JOINT :
+                                                     !strcmp(c->arg, "edible") ? DOSE_EDIBLE : DOSE_BEER);
         else if (!strcmp(c->cmd, "quit")) { quit_requested = true; exit_code = EXIT_QUIT_APP; return false; }
         else if (!strncmp(c->cmd, "drone", 5)) drone_cmd(c->cmd, c->v);
         else if (!strcmp(c->cmd, "end")) return false;
     }
+#ifdef COPS_TEST
+    trailer_steer();
+#endif
     *in = script_in;
     in->lx = script_look_x * DT;
     in->ly = script_look_y * DT;
@@ -201,6 +288,7 @@ static Input read_input(void)
 void respawn(Vector3 at)
 {
     Ped *p = &peds[PLAYER];
+    buzz_reset();   // a night in the cells or the hospital sobers you up
     if (p->car >= 0) { cars[p->car].driver = -1; p->car = -1; }
     p->pos = world_safe_spawn(at);
     if (real_city_active || country_active) {
@@ -226,7 +314,7 @@ static void tick(const Input *in)
     if (in->hit & BTN_RADIO) radio_next();
     if (in->hit & BTN_CLOCK) {
         if (in->held & BTN_CAM) camera_drone_set(!camera_drone_active());
-        else if (in->held & BTN_RELOAD) render_view = (render_view + 1) % VIEW_COUNT;
+        else if (in->held & BTN_RELOAD) view_cycle();
         else if (in->held & BTN_HORN) car_easy_driving = !car_easy_driving;
         else if (in->held & BTN_SPRINT) {
             car_mouse_steer = !car_mouse_steer;
@@ -251,6 +339,14 @@ static void tick(const Input *in)
     world_tick(DT);
     env_tick(DT);
     tornado_tick(DT);
+    if (!camera_drone_active()) {
+        buzz_tick(in, DT);
+        if (counter_open) {   // the counter takes ENTER and NEXT/PREV
+            controls.hit &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
+            controls.held &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
+        }
+        if (mode == MODE_PLAY) buzz_input(&controls, DT);
+    }
     Input parked = { .held = peds[PLAYER].car >= 0 ? BTN_JUMP : 0 };
     peds_tick(camera_drone_active() ? &parked : in, DT);
     cars_tick(DT);
@@ -389,7 +485,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--drone")) start_drone = true;
         else if (!strcmp(a, "--driving")) { car_easy_driving = strcmp(v, "classic") != 0; i++; }
         else if (!strcmp(a, "--steer")) { car_mouse_steer = strcmp(v, "keys") != 0; steer_set = true; i++; }
-        else if (!strcmp(a, "--view")) { render_view = view_named(v); i++; }
+        else if (!strcmp(a, "--view")) { view_pref = !strcmp(v, "auto") ? -1 : view_named(v); render_view = view_pref < 0 ? VIEW_NORMAL : view_pref; i++; }
         else if (!strcmp(a, "--radio")) { radio_load(v); i++; }
         else if (!strcmp(a, "--no-hud")) hide_hud = true;
         else if (!strcmp(a, "--weather")) { weather_name = v; i++; }
@@ -478,7 +574,7 @@ int main(int argc, char **argv)
         }
         inputs = fopen(save_inputs, "wb");
     }
-    if (script) load_script(script);
+    if (script) { load_script(script); buzz_parole = false; }
     if (script && save_inputs) inputs = fopen(save_inputs, "wb");   // turns a script into a replay, for testing
 
     Recorder rec = {0};

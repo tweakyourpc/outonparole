@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ped.h"
+#include "buzz.h"
 
 Ped peds[MAX_PEDS];
 
@@ -591,8 +592,10 @@ static void player_car(const Input *in, float dt)
         if (in->mx != 0) wheel = 0;
         else steer = wheel;
     } else wheel = 0;
+    float gas = fmaxf(in->my, 0);
+    buzz_drive(&steer, &gas, dt);
     c->steer = steer;
-    c->throttle = fmaxf(in->my, 0);
+    c->throttle = gas;
     c->brake = fmaxf(-in->my, 0);
     c->handbrake = (in->held & BTN_JUMP) != 0;
     c->horn = (in->held & BTN_HORN) != 0;

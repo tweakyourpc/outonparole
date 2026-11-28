@@ -658,7 +658,7 @@ static float cell_h(int l) { return tile_h[l] / layer_cells[l].y; }
 static const char *sign_text[32] = {
     "POLICE", "HOSPITAL", "EMERGENCY", "ST MARYS MEDICAL", "LUCKY LIQUOR", "CORNER MARKET", "PACIFIC DINER",
     "BLUE MOON PIZZA", "SPEEDY CLEANERS", "PAWN KINGS", "ROYAL BARBERS", "TACO LOCO", "BARGAIN BOOKS",
-    "VIDEO PALACE", "DR NGUYEN DDS", "SUN AND SURF", "CASH 4 GOLD", "DONUT HOLE", "24H PHARMACY", "THE SALTY DOG",
+    "VIDEO PALACE", "DR NGUYEN DDS", "GREEN LEAF", "CASH 4 GOLD", "DONUT HOLE", "24H PHARMACY", "THE SALTY DOG",
     "GOLDEN WOK", "MARCOS DELI", "ELECTRO HUT", "LAUNDROMAT", "HARDWARE", "CAFE SOL", "GAS AND GO", "HOTEL SEABREEZE",
     "BEACH CAFE", "BAIL BONDS", "PALM MOTEL", "TATTOO PARLOR",
 };
@@ -3378,6 +3378,7 @@ static void country_store(float x, float z, float w, float d, float h)
     vfm(GEO_SOLID, 1, x - 1.0f, x + 1.0f, z1 + 0.03f, 0, h * 0.34f, M(L_DOOR, 0x4a382c));
     vfm(GEO_SOLID, 1, x - 3.5f, x + 3.5f, z1 + 0.04f, h * 0.56f, h * 0.76f, M(L_PLAIN, 0x7a2f28));
     float cz0 = z1 + 0.2f, cz1 = z1 + 9.0f;
+    if (nstore_doors < 8) store_doors[nstore_doors++] = V3(x, SWY, z1 + 1.2f);
     sbox(x - 9, 4.2f, cz0, x + 9, 4.5f, cz1, roof, roof);
     sbox(x - 8.5f, 0, cz1 - 0.2f, x - 8.3f, 4.2f, cz1, trim, trim);
     sbox(x + 8.3f, 0, cz1 - 0.2f, x + 8.5f, 4.2f, cz1, trim, trim);
@@ -3411,6 +3412,9 @@ static void country_church(float x, float z, float w, float d, float h)
 Vector3 office_seat, office_screen[4], office_keys[4];
 float office_yaw;
 bool office_ready;
+Vector3 home_cabinet;
+Vector3 store_doors[8];
+int nstore_doors;
 
 static void country_home(float x0, float z0)
 {
@@ -3443,6 +3447,20 @@ static void country_home(float x0, float z0)
     for (int k = 0; k < 4; k++)
         sbox(x0 + 0.62f, y + 0.25f + k * 0.45f, z0 + 4.6f, x0 + 0.64f, y + 0.55f + k * 0.45f, z0 + 6.4f, k & 1 ? cloth : rug, dark);
     solid(x1 - 2.2f, y, z0 + 0.3f, x1 - 0.25f, y + 0.5f, z0 + 2.4f, cloth, cloth);
+    /* his late uncle's liquor cabinet by the door, bottles and a tin on top */
+    solid(x0 + 0.25f, y, z0 + 6.8f, x0 + 0.75f, y + 0.95f, z0 + 7.55f, desk, desk);
+    sbox(x0 + 0.74f, y + 0.12f, z0 + 6.88f, x0 + 0.76f, y + 0.85f, z0 + 7.16f, dark, dark);
+    sbox(x0 + 0.74f, y + 0.12f, z0 + 7.19f, x0 + 0.76f, y + 0.85f, z0 + 7.47f, dark, dark);
+    static const uint32_t glass[4] = { 0x8a5418, 0x2e6a3a, 0xb8c8c4, 0x6a2418 };
+    for (int k = 0; k < 4; k++) {
+        float bx = x0 + 0.4f + (k & 1) * 0.16f, bz = z0 + 6.95f + k * 0.13f, bh = 0.24f + (k % 3) * 0.05f;
+        Mat g = mf(M(L_PLAIN, glass[k]), F_INTER, 0);
+        sbox(bx - 0.035f, y + 0.95f, bz - 0.035f, bx + 0.035f, y + 0.95f + bh, bz + 0.035f, g, g);
+        sbox(bx - 0.012f, y + 0.95f + bh, bz - 0.012f, bx + 0.012f, y + 1.04f + bh, bz + 0.012f, g, g);
+    }
+    Mat tin = mf(M(L_PLAIN, 0x3a6a4a), F_INTER, 0);
+    sbox(x0 + 0.33f, y + 0.95f, z0 + 7.36f, x0 + 0.47f, y + 1.03f, z0 + 7.5f, tin, tin);
+    home_cabinet = V3(x0 + 1.25f, y, z0 + 7.15f);
     /* desk in the back-left corner, laptop on it, chair facing the back wall */
     float dx = x0 + 2.2f, dz = z0 + t;
     solid(dx - 0.8f, y + 0.72f, dz, dx + 0.8f, y + 0.76f, dz + 0.75f, desk, desk);
@@ -3635,6 +3653,7 @@ static void country_power_line(void)
 static void build_country(void)
 {
     office_ready = false;
+    nstore_doors = 0;
     n_country_fields = 0;
     n_country_parking = 0;
     ngx = ngz = COUNTRY_N;
@@ -4238,7 +4257,7 @@ static void build_osm_walk(void)
 
 static void build_osm_meta(void)
 {
-    static const int kinds[] = { 23, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    static const int kinds[] = { 23, 1, 2, SHOP_DISPENSARY, SHOP_LIQUOR, 5, 6, 7, 8, 9, SHOP_BAR, 11 };
     int n = osm_city.building_count < (uint32_t)(sizeof kinds / sizeof kinds[0]) ?
             (int)osm_city.building_count : (int)(sizeof kinds / sizeof kinds[0]);
     if (!n) return;
@@ -4287,6 +4306,8 @@ static void build_osm_city(void)
 void world_build(uint32_t seed)
 {
     (void)seed;
+    office_ready = false;
+    nstore_doors = 0;
     M_STEEL = M(L_METAL, 0x9aa0a6); M_BLACK = M(L_PLAIN, 0x202224); M_DARK = M(L_PLAIN, 0x3a3e42);
     bool osm_ok = false;
     bool loaded = !country_active && real_city_path && osm_city_load_file(real_city_path, &osm_city);

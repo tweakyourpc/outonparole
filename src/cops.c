@@ -17,8 +17,8 @@ Vector3 last_seen;
 #define LOST_S 6.0f   // radio keeps last_seen on the real player this long after sight is lost
 
 static const float level_at[6] = { 0, 12, 38, 75, 120, 180 };
-static const float crime_pts[11] = { 14, 30, 5, 16, 6, 14, 35, 70, 40, 12, 0 };
-static const float crime_gap[11] = { 1.5f, 1.0f, 3.0f, 1.5f, 4.0f, 1.0f, 1.5f, 1.0f, 5.0f, 1.0f, 1.0f };
+static const float crime_pts[CR_KINDS] = { 14, 30, 5, 16, 6, 14, 35, 70, 40, 12, 0, 14, 40 };
+static const float crime_gap[CR_KINDS] = { 1.5f, 1.0f, 3.0f, 1.5f, 4.0f, 1.0f, 1.5f, 1.0f, 5.0f, 1.0f, 1.0f, 20.0f, 5.0f };
 static const int want_units[6] = { 0, 1, 3, 4, 6, 8 };
 static const float spawn_gap[6] = { 0, 5, 3.5f, 3, 2.5f, 1.8f };
 
@@ -291,13 +291,13 @@ static void start_witness(Vector3 at, float pts, int victim)
 
 void crime(int kind, Vector3 at, int victim)
 {
-    static float next_ok[11];
-    if (kind < 0 || kind > CR_EVADE || crime_pts[kind] <= 0 || game_s < next_ok[kind]) return;
+    static float next_ok[CR_KINDS];
+    if (kind < 0 || kind >= CR_KINDS || crime_pts[kind] <= 0 || game_s < next_ok[kind]) return;
     next_ok[kind] = game_s + crime_gap[kind];
     float pts = crime_pts[kind];
     if (kind == CR_COP_ASSAULT || kind == CR_COP_MURDER) resist_s = 0;
     // cop crimes and shop alarms get radioed in; the rest needs eyes on it
-    bool seen = kind == CR_ROBBERY || kind == CR_COP_ASSAULT || kind == CR_COP_MURDER;
+    bool seen = kind == CR_ROBBERY || kind == CR_COP_ASSAULT || kind == CR_COP_MURDER || kind == CR_PAROLE;
     Vector3 eye = Vector3Add(at, v3(0, 1.3f, 0));
     for (int i = 1; i < MAX_PEDS && !seen; i++)
         if (cop_alive(i) && dist_xz(peds[i].pos, at) < 45 && los(eye_of(i), eye)) seen = true;

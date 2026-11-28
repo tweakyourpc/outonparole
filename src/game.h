@@ -116,6 +116,7 @@ typedef struct {
 } WalkNode;
 
 typedef struct { Vector3 door, inside; float yaw; int kind; float robbed_at; } Shop;
+enum { SHOP_LIQUOR = 4, SHOP_DISPENSARY = 15, SHOP_BAR = 19 };   // Shop.kind is the sign; these sell drinks or smoke (buzz.c)
 
 extern Lane *lanes; extern int nlanes;
 extern WalkNode *walk; extern int nwalk;
@@ -124,6 +125,8 @@ extern Vector3 hospital_pos, police_pos;
 extern Vector3 office_seat, office_screen[4], office_keys[4];   // office chair; laptop screen and key grid corners TL TR BR BL
 extern float office_yaw;
 extern bool office_ready;
+extern Vector3 home_cabinet;               // where he stands at his uncle's liquor cabinet
+extern Vector3 store_doors[8]; extern int nstore_doors;   // country general stores, in front of the door
 
 // optional offline OSM-backed city; NULL keeps the procedural world
 extern const char *real_city_path;
@@ -269,7 +272,7 @@ bool shoot_ray(Vector3 o, Vector3 dir, float maxd, int ignore_ped, int ignore_ca
 // ---- wanted level and police (cops.c)
 
 enum { CR_ASSAULT, CR_MURDER, CR_SHOTS, CR_CARJACK, CR_CAR_THEFT, CR_HIT_PED, CR_COP_ASSAULT, CR_COP_MURDER,
-       CR_ROBBERY, CR_DESTROY_CAR, CR_EVADE };
+       CR_ROBBERY, CR_DESTROY_CAR, CR_EVADE, CR_DUI, CR_PAROLE, CR_KINDS };
 
 extern int heat;            // 0..5
 extern float heat_search;   // > 0 while cops have lost sight, counts down to losing a level
@@ -315,6 +318,12 @@ bool laptop_camera(Vector3 *pos, Vector3 *target, float *fov, float dt);
 Input laptop_input(void);                       // replaces the game's input while seated
 void laptop_update_screen(void);                // before any frame is drawn
 void laptop_draw(int w, int h);                 // after the scene, before the HUD
+
+#ifdef COPS_TEST
+// trailer capture hooks (main.c script cues): a recorded screen session on the laptop, a scripted cursor
+bool laptop_script(const char *cmd, const char *rest);
+bool rural_find(const char *kind, Vector3 from, Vector3 *at, float *yaw);
+#endif
 
 // ---- tornado (tornado.c): one funnel roams the map while the weather is "tornado"
 

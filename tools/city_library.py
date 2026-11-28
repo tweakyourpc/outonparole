@@ -216,7 +216,7 @@ def radio_stations(city: dict, cache: Path) -> Path | None:
 
 
 def game_command(binary: Path, city: dict, hours: float, weather: str = "clear", clock_rate: float = 60,
-                 drone: bool = False, view: str = "normal", driving: str = "easy", radio: Path | None = None, steer: str = "mouse") -> list[str]:
+                 drone: bool = False, view: str = "auto", driving: str = "easy", radio: Path | None = None, steer: str = "mouse") -> list[str]:
     settings = ["--weather", weather, "--time-scale", str(clock_rate), "--view", view, "--driving", driving, "--steer", steer]
     if radio:
         settings += ["--radio", str(radio)]

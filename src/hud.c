@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "buzz.h"
 #include "ped.h"
 #include "rlgl.h"
 #include "combat.h"
@@ -395,25 +396,27 @@ static void beacons(int w, int h, float S)
 static void shop_panel(int w, int h, float S)
 {
     int sel;
-    const char *name[8];
+    const char *name[8], *title = "PAWN KINGS";
     int price[8];
     int n = shop_view(&sel, name, price, 8);
+    if (!n) n = buzz_menu(&sel, &title, name, price, 8);
     if (!n) return;
     float pw = 330 * S, row = 38 * S, ph = (n + 2) * row + 20 * S;
     float x = w * 0.5f - pw / 2, y = h * 0.5f - ph / 2;
     DrawRectangle((int)x, (int)y, (int)pw, (int)ph, (Color){ 6, 8, 12, 215 });
     DrawRectangle((int)x, (int)y, (int)(3 * S), (int)ph, ACCENT);
-    text("PAWN KINGS", x + 18 * S, y + 14 * S, 20 * S, INK, 0);
+    text(title, x + 18 * S, y + 14 * S, 20 * S, INK, 0);
     for (int i = 0; i < n; i++) {
         float ry = y + 10 * S + (i + 1) * row + 8 * S;
         bool on = i == sel, can = cash >= price[i];
         if (on) DrawRectangle((int)(x + 8 * S), (int)(ry - 6 * S), (int)(pw - 16 * S), (int)(row - 4 * S), (Color){ 255, 153, 51, 50 });
         char p[16];
-        snprintf(p, sizeof p, "$%d", price[i]);
+        if (price[i]) snprintf(p, sizeof p, "$%d", price[i]);
+        else snprintf(p, sizeof p, "FREE");
         text(name[i], x + 22 * S, ry, 17 * S, on ? INK : DIM, 0);
         text(p, x + pw - 20 * S, ry, 17 * S, can ? (on ? INK : DIM) : DANGER, 2);
     }
-    text("NEXT PREV PICK. ENTER BUYS", x + pw / 2, y + ph - 30 * S, 11 * S, DIM, 1);
+    text(price[0] ? "NEXT PREV PICK. ENTER BUYS" : "NEXT PREV PICK. ENTER TAKES", x + pw / 2, y + ph - 30 * S, 11 * S, DIM, 1);
 }
 
 static void real_city_badge(float S)
@@ -693,6 +696,19 @@ static void status(int w, int h, float S)
     if (pl->reload_s > 0) {
         float k = 1 - pl->reload_s / wp->reload_s;
         bar((Rectangle){ x - 120 * S, y + 36 * S, 120 * S, 4 * S }, k, ACCENT);
+    }
+    y += 52 * S;
+
+    // sobriety: how gone he is, and how long until it eases off a level
+    int bl = buzz_level();
+    if (bl > BUZZ_SOBER) {
+        static const Color tone[4] = { { 0 }, { 120, 200, 255, 255 }, { 200, 230, 120, 255 }, { 255, 90, 220, 255 } };
+        char left[16];
+        int s = (int)buzz_left();
+        snprintf(left, sizeof left, "%d:%02d", s / 60, s % 60);
+        text(left, x, y + 3 * S, 14 * S, DIM, 2);
+        text(buzz_label(), x - text_w(left, 14 * S) - 10 * S, y, 18 * S, tone[bl], 2);
+        bar((Rectangle){ x - 120 * S, y + 26 * S, 120 * S, 4 * S }, Clamp(s / 120.0f, 0, 1), tone[bl]);
     }
 }
 
@@ -1029,7 +1045,7 @@ void hud_draw(int w, int h)
         real_city_badge(S);
         environment_panel(S);
         char explore[96];
-        snprintf(explore, sizeof explore, "%s / %s / F5 DRONE / F6 VIEW / ESC MENU", camera_drone_active() ? "DRONE" : car_easy_driving ? "EASY DRIVE" : "CLASSIC DRIVE", render_view_name());
+        snprintf(explore, sizeof explore, "%s / %s / F5 DRONE / F6 VIEW / ESC MENU", camera_drone_active() ? "DRONE" : car_easy_driving ? "EASY DRIVE" : "CLASSIC DRIVE", view_label());
         text(explore, w / 2.0f, h - 22 * S, 12 * S, DIM, 1);
         if (camera_drone_active()) text("WASD MOVE / SPACE UP / CTRL DOWN / SHIFT BOOST", w / 2.0f, h - 50 * S, 14 * S, INK, 1);
         district_edge(w, h, S);

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define LW 1280
 #define LH 800
@@ -359,6 +360,95 @@ bool laptop_seated(void) { return seated; }
 
 static float key_hot[5][14];
 
+#ifdef COPS_TEST
+/* Trailer capture. A screen session recorded beforehand plays on the laptop in
+   place of live programs, one frame per tick, so it stays locked to the
+   script. The cursor glides over the desktop tiles, opened programs get dock
+   tabs, and typing flashes keys. No Xvfb is started. */
+static FILE *feed;
+static Texture2D feed_tex;
+static bool feed_on, scripted, fake_open[30];
+static Vector2 cur_from, cur_to;
+static float cur_t, cur_secs = -1, type_s;
+
+static void feed_close(void)
+{
+    if (feed) pclose(feed);
+    feed = NULL;
+    feed_on = false;
+}
+
+static int app_named(const char *name)
+{
+    for (int i = 0; i < napps; i++) if (!strcasecmp(apps[i].name, name)) return i;
+    return -1;
+}
+
+bool laptop_script(const char *cmd, const char *rest)
+{
+    scripted = true;
+    if (!strcmp(cmd, "lapfeed")) {            /* lapfeed FILE [SECONDS_IN] | lapfeed off */
+        feed_close();
+        char path[200] = "off";
+        float off = 0;
+        sscanf(rest, "%199s %f", path, &off);
+        if (!strcmp(path, "off")) return true;
+        char c[480];
+        snprintf(c, sizeof c, "ffmpeg -v error -ss %.3f -i '%s' -an -vf fps=%d,scale=%d:%d:flags=area "
+                 "-f rawvideo -pix_fmt rgba - 2>/dev/null", off, path, TICK_HZ, LW, XH);
+        feed = popen(c, "r");
+        feed_on = feed != NULL;
+        if (feed_on) show_desk = false;
+        if (!feed_tex.id) { Image im = GenImageColor(LW, XH, BLACK); feed_tex = LoadTextureFromImage(im); UnloadImage(im); }
+        return true;
+    }
+    if (!strcmp(cmd, "lapcur")) {             /* lapcur X Y SECS | lapcur NAME SECS (to its desktop tile) */
+        float x, y, secs = 0.6f;
+        char name[32];
+        if (sscanf(rest, "%f %f %f", &x, &y, &secs) >= 2) cur_to = (Vector2){ x, y };
+        else if (sscanf(rest, "%31s %f", name, &secs) >= 1 && app_named(name) >= 0) {
+            Rectangle t = tile_rect(app_named(name));
+            cur_to = (Vector2){ t.x + t.width * 0.55f, t.y + t.height * 0.42f };
+        } else return true;
+        cur_from = cur_secs < 0 ? (Vector2){ LW * 0.5f, XH * 0.6f } : cur;
+        cur_t = 0;
+        cur_secs = fmaxf(secs, 0.01f);
+        return true;
+    }
+    if (!strcmp(cmd, "lapopen")) {            /* lapopen NAME: a dock tab, in front */
+        int i = app_named(rest);
+        if (i >= 0) { fake_open[i] = true; front = i; }
+        return true;
+    }
+    if (!strcmp(cmd, "lapdesk")) { feed_close(); show_desk = true; return true; }
+    if (!strcmp(cmd, "lapfocus")) { focus = atoi(rest) != 0; return true; }
+    if (!strcmp(cmd, "laptype")) { type_s = (float)atof(rest); return true; }
+    return !strcmp(cmd, "lapscripted");
+}
+
+static void script_screen(void)
+{
+    if (!scripted) return;
+    if (feed_on && fread(pix, 1, sizeof pix, feed) == sizeof pix) UpdateTexture(feed_tex, pix);
+    if (cur_secs > 0) {
+        cur_t = fminf(cur_t + DT, cur_secs);
+        float k = cur_t / cur_secs;
+        k = k * k * (3 - 2 * k);
+        cur = Vector2Lerp(cur_from, cur_to, k);
+        cur_in = true;
+    }
+    if (type_s > 0) {
+        type_s -= DT;
+        if (GetRandomValue(0, 99) < 22) key_hot[GetRandomValue(0, 3)][GetRandomValue(1, 12)] = 1;
+        if (GetRandomValue(0, 99) < 3) key_hot[4][4] = 1;
+    }
+}
+#define FAKE_OPEN(i) fake_open[i]
+#else
+#define FAKE_OPEN(i) false
+#endif
+
+
 static void key_heat(void)
 {
     static const char *rows[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" };
@@ -408,6 +498,9 @@ bool laptop_sit(Vector3 p)
     if (dx * dx + dz * dz > 1.6f * 1.6f) return false;
     static bool found;
     if (!found) { find_apps(); found = true; }
+#ifdef COPS_TEST
+    if (!scripted)
+#endif
     start_display();
     seated = true;
     focus = false;
@@ -520,19 +613,26 @@ void laptop_update_screen(void)
     backlight();
     if (!seated) return;
     if (!rt_ready) { rt = LoadRenderTexture(LW, LH); rt_ready = true; }
+#ifdef COPS_TEST
+    script_screen();
+#endif
 #ifdef __linux__
     attach();
     if ((wm_s -= GetFrameTime()) <= 0) { manage(); wm_s = 0.5f; }
     if ((grab_s -= GetFrameTime()) <= 0 && !show_desk) { grab(); grab_s = 1 / 30.0f; }
 #endif
     BeginTextureMode(rt);
+#ifdef COPS_TEST
+    if (feed_on) DrawTexture(feed_tex, 0, 0, WHITE);
+    else
+#endif
     if (show_desk || !dpy) draw_desktop();
     else DrawTexture(xtex, 0, 0, WHITE);
     DrawRectangle(0, XH, LW, DOCK, (Color){ 16, 18, 22, 255 });
     DrawRectangle(8, XH + 6, 124, DOCK - 12, show_desk ? (Color){ 70, 110, 150, 255 } : (Color){ 44, 48, 56, 255 });
     DrawText("Desktop", 30, XH + 11, 20, WHITE);
     for (int i = 0, n = 0; i < napps; i++) {
-        if (apps[i].pid <= 0) continue;
+        if (apps[i].pid <= 0 && !FAKE_OPEN(i)) continue;
         int x = 150 + n++ * 150;
         DrawRectangle(x, XH + 6, 140, DOCK - 12, i == front && !show_desk ? (Color){ 70, 110, 150, 255 } : (Color){ 44, 48, 56, 255 });
         DrawText(apps[i].name, x + 10, XH + 11, 20, WHITE);
@@ -547,6 +647,9 @@ void laptop_draw(int w, int h)
     if (!seated) {
         Vector3 pp = peds[PLAYER].pos;
         float dx = pp.x - office_seat.x, dz = pp.z - office_seat.z;
+#ifdef COPS_TEST
+        if (scripted) return;
+#endif
         if (office_ready && peds[PLAYER].car < 0 && dx * dx + dz * dz < 1.6f * 1.6f) {
             const char *t = "F: use the laptop";
             DrawText(t, (w - MeasureText(t, 24)) / 2, h * 2 / 3, 24, RAYWHITE);

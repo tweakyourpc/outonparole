@@ -991,6 +991,26 @@ int rural_claim(Vector3 p)
     return ci;
 }
 
+#ifdef COPS_TEST
+/* Trailer capture: the nearest tractor, combine, cow, horse or the tornado to `from`, so a script can stand
+   the player beside it. Parked tractors (no lane) are preferred, since a moving one drives off. */
+bool rural_find(const char *kind, Vector3 from, Vector3 *at, float *yaw)
+{
+    float bd = 1e18f;
+    bool got = false;
+#define TRY(q, y) do { float dx = (q).x - from.x, dz = (q).z - from.z, d2 = dx * dx + dz * dz; \
+                       if (d2 < bd) { bd = d2; *at = (q); *yaw = (y); got = true; } } while (0)
+    if (!strcmp(kind, "tractor")) { for (int i = 0; i < n_tractors; i++) if (tractors[i].lane < 0) TRY(tractors[i].p, tractors[i].yaw); }
+    else if (!strcmp(kind, "combine")) { for (int i = 0; i < n_combines; i++) TRY(combines[i].p, combines[i].yaw); }
+    else if (!strcmp(kind, "cow") || !strcmp(kind, "horse")) {
+        AnimalKind k = kind[0] == 'c' ? AN_COW : AN_HORSE;
+        for (int i = 0; i < n_animals; i++) if (animals[i].used && animals[i].kind == k) TRY(animals[i].p, animals[i].yaw);
+    } else if (!strcmp(kind, "tornado") && tornado.power > 0) TRY(tornado.p, atan2f(tornado.dir.x, tornado.dir.z));
+#undef TRY
+    return got;
+}
+#endif
+
 bool rural_mount(Vector3 p)
 {
     if (!country_active) return false;

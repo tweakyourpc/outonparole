@@ -235,10 +235,18 @@ static void attach(void)
     void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return;
+    /* Xvfb creates the file and sizes it a moment later: wait until the header describes the whole
+       screen and the file holds it, or the mapping is too short and the picture never updates */
+    const unsigned char *h = m;
+    long off = (long)be32(h) + (long)be32(h + 76) * 12, bpl = be32(h + 48);   // header, then the colormap
+    if (be32(h + 16) < LW || be32(h + 20) < XH || bpl < LW * 4 || off + bpl * XH > (long)st.st_size) {
+        munmap(m, (size_t)st.st_size);
+        return;
+    }
     fb = m; fb_len = (size_t)st.st_size;
-    fb_off = be32(fb) + be32(fb + 76) * 12;   // header, then the colormap
-    fb_bpl = be32(fb + 48);
-    if (load_x()) {
+    fb_off = off;
+    fb_bpl = bpl;
+    if (!dpy && load_x()) {
         char d[16];
         snprintf(d, sizeof d, ":%d", disp);
         X.on_error(ignore_x_error);

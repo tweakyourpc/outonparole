@@ -142,7 +142,8 @@ weather, clock, driving modes and district limits in full.
 | **LMB** / **R** | shoot / reload |
 | **Q** / **E** | weapons, or pick at a counter |
 | **Shift** / **Space** / **C** | sprint (gallop) / jump or handbrake / crouch |
-| **H** / **M** / **V** | horn / map / camera |
+| **H** / **L** | horn / headlights on or off (automatic at night until you use it) |
+| **M** / **V** | map / camera |
 | **Tab** | local radio |
 | **F3** / **F4** / **[ ]** | weather / clock speed / shift the hour |
 | **F5** / **F6** | drone flight / view (auto, normal, pixel, ASCII, cyber) |

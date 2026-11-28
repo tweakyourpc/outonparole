@@ -1640,9 +1640,28 @@ static void fire_and_smoke(int ci, float dt)
     }
 }
 
+/* The player's headlights follow the dark until L switches them by hand; then they stay as set. */
+static int player_lights = -1;   // -1 automatic, 0 off, 1 on
+
+static bool players_car(const Car *c)
+{
+    int pc = peds[PLAYER].car;
+    return pc >= 0 && &cars[pc] == c && c->driver == PLAYER;
+}
+
 static void lights_flags(Car *c)
 {
-    c->lights = night() && c->ai != AI_WRECK;
+    bool on = players_car(c) && player_lights >= 0 ? player_lights == 1 : night();
+    c->lights = on && c->ai != AI_WRECK;
+}
+
+void car_headlights_toggle(void)
+{
+    int pc = peds[PLAYER].car;
+    if (pc < 0 || !cars[pc].used || cars[pc].driver != PLAYER) return;
+    player_lights = cars[pc].lights ? 0 : 1;
+    lights_flags(&cars[pc]);
+    hud_msg(player_lights ? "Headlights on" : "Headlights off", 1.5f);
 }
 
 static void control(int ci, float dt)
@@ -1862,9 +1881,10 @@ static void car_lights(void)
     int budget = 8;
     int pc = peds[PLAYER].car;
     float ph = (float)game_s * 2.6f;
+    if (pc >= 0 && cars[pc].used && cars[pc].lights) { headlight(&cars[pc], 4, 14, 1.0f); budget -= 2; }
     if (night()) {
         bool done[MAX_CARS] = { 0 };
-        if (pc >= 0 && cars[pc].used && cars[pc].ai != AI_WRECK) { headlight(&cars[pc], 4, 14, 1.0f); done[pc] = true; budget -= 2; }
+        if (pc >= 0) done[pc] = true;
         for (; budget > 0; budget--) {
             int best = -1;
             float bd = 40 * 40;

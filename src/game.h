@@ -209,6 +209,7 @@ void cars_draw(int pass);
 int  car_near(Vector3 p, float r);      // closest car within r, or -1
 bool cars_push(Vector3 *p, float radius);  // keep a person out of car bodies, true on contact
 void car_drive_to(int c, Vector3 target, float speed_ms, bool reckless); // sets pedals/steer toward a point (cops, fleeing)
+void car_headlights_toggle(void);       // L: the player's headlights on or off (automatic until first used)
 
 // ---- people (ped.c). peds[0] is the player.
 

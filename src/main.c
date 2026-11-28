@@ -53,6 +53,7 @@ static uint16_t btn_bit(const char *name)
     if (!strcmp(name, "flight")) return BTN_CLOCK | BTN_CAM;
     if (!strcmp(name, "view")) return BTN_CLOCK | BTN_RELOAD;
     if (!strcmp(name, "assist")) return BTN_CLOCK | BTN_HORN;
+    if (!strcmp(name, "headlights")) return BTN_CLOCK | BTN_CROUCH;
     for (int i = 0; i < 16; i++)
         if (!strcmp(name, btn_names[i])) return 1 << i;
     fprintf(stderr, "script: unknown button %s\n", name);
@@ -238,6 +239,7 @@ static Input read_input(void)
     if (IsKeyDown(KEY_F6)) h |= BTN_CLOCK | BTN_RELOAD;
     if (IsKeyDown(KEY_F8)) h |= BTN_CLOCK | BTN_HORN;
     if (IsKeyDown(KEY_F7)) h |= BTN_CLOCK | BTN_SPRINT;
+    if (IsKeyDown(KEY_L)) h |= BTN_CLOCK | BTN_CROUCH;   // headlights: a free CLOCK combination keeps replays' 16 bits
     if (IsKeyDown(KEY_F3)) h |= BTN_WEATHER;
     if (IsKeyDown(KEY_F4)) h |= BTN_CLOCK;
     if (IsKeyDown(KEY_LEFT_BRACKET)) h |= BTN_CLOCK | BTN_PREV;
@@ -320,14 +322,15 @@ static void tick(const Input *in)
             car_mouse_steer = !car_mouse_steer;
             hud_msg(car_mouse_steer ? "Mouse steering on. Hold right mouse to look around" : "Mouse steering off. A/D steer, mouse looks", 3);
         }
+        else if (in->held & BTN_CROUCH) car_headlights_toggle();
         else if (in->held & BTN_PREV) env_shift_hours(-1);
         else if (in->held & BTN_NEXT) env_shift_hours(1);
         else env_cycle_clock();
     }
     /* Bracket keys reuse clock+weapon bits, preserving existing 20-byte replays. */
     if (in->held & BTN_CLOCK) {
-        controls.held &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT);
-        controls.hit &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT);
+        controls.held &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH);
+        controls.hit &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH);
     }
     in = &controls;
     if (mode == MODE_PAUSE) {

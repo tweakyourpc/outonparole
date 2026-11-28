@@ -1,0 +1,15 @@
+0.1 timescale 0
+0.2 hours 12
+0.3 weather clear
+1.0 shot clear
+1.1 weather overcast
+2.0 shot overcast
+2.1 weather rain
+3.0 shot rain
+3.1 hours 22
+4.0 shot rain-night
+4.1 weather fog
+5.0 shot fog-night
+5.1 hours 9
+6.0 shot fog-day
+6.1 end

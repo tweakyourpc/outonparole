@@ -7,7 +7,9 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import bl
 
-SRC = os.path.expanduser('~/Documents/fsdsim/assets/models')
+# car_<name>.glb files: the original Sketchfab-derived set if present, else raw/cars from prep_kenney_cars.py
+SRC = os.environ.get('OOP_CARS') or next((d for d in (os.path.expanduser('~/Documents/fsdsim/assets/models'),
+    os.path.join(here, '..', 'raw', 'cars')) if os.path.isdir(d)), '')
 OUT = os.path.join(here, '..', 'build', 'cars.npz')
 NAMES = ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
 SCALE = 1.06

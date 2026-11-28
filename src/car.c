@@ -1,4 +1,6 @@
 #include "city.h"
+#include "ped.h"
+#include "environment.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +17,10 @@ __attribute__((weak)) void ped_exit_car(int i, bool panic)
 }
 
 Car cars[MAX_CARS];
+bool car_easy_driving = true;
+bool car_mouse_steer = true;
+
+bool car_mouse_steering(const Input *in) { return car_mouse_steer && !(in->held & BTN_AIM); }
 
 #define G 9.81f
 #define S_REST 0.25f     // hardpoint to wheel centre at rest
@@ -105,6 +111,7 @@ static void inertia(const Car *c, float *ix, float *iy, float *iz)
 
 static Vector3 focus(void)
 {
+    if (camera_drone_active()) { Vector3 p = camera_focus(); p.y = 0; return p; }
     const Ped *p = &peds[PLAYER];
     if (p->car >= 0 && cars[p->car].used) return cars[p->car].pos;
     return p->pos;
@@ -126,7 +133,7 @@ static bool in_view(Vector3 p, float far_m)
     return fabsf(Vector3DotProduct(d, r)) < z * th * 1.9f + 8 && fabsf(Vector3DotProduct(d, u)) < z * th * 1.3f + 8;
 }
 
-static bool night(void) { return day_hours < 6.0f || day_hours > 18.7f; }
+static bool night(void) { return day_hours < 6.0f || day_hours > 18.7f || env_fog > 0.5f || env_rain > 0.5f; }
 
 // ---------------------------------------------------------------- paint
 
@@ -352,6 +359,7 @@ static float lock_of(const Car *c, float v)
     float wb = fabsf(m->wheel_pos[0].z - m->wheel_pos[2].z);
     // a slide shouldn't bring back parking-speed steering lock
     float speed2 = dot2(c->vel, c->vel);
+    if (car_easy_driving) return atanf(wb / (5.5f + speed2 / (0.70f * G * tune[c->model].grip)));
     return atanf(wb / (3.75f + speed2 / (0.93f * G * tune[c->model].grip)));
 }
 
@@ -403,6 +411,10 @@ static void step_car(int ci, float dt)
     float thr = clampf(c->throttle, 0, 1), brk = clampf(c->brake, 0, 1);
     if (x->water || c->ai == AI_WRECK) thr = brk = 0;
     float power = c->health < 150 ? 0.5f : c->health < 400 ? 0.8f : 1;
+    if (player && car_easy_driving) {
+        thr *= 0.72f * clampf((22 - vlong_body) / 4, 0, 1);
+        if (vlong_body < -5) brk = 0;
+    }
     bool reverse = false;
     if (brk > 0.05f && thr < 0.05f && vlong_body < 0.6f && !c->handbrake && !x->no_rev) reverse = true;
     float steer_in = clampf(c->steer, -1, 1);
@@ -410,6 +422,7 @@ static void step_car(int ci, float dt)
         steer_in *= 0.5f + 0.5f * fabsf(steer_in);
         float fast = clampf((speed - 5) / 25, 0, 1);
         float rate = steer_in == 0 ? 12 - 3 * fast : 17 - 8 * fast;
+        if (car_easy_driving) rate = steer_in == 0 ? 9 : 4.5f;
         x->steer_s += (steer_in - x->steer_s) * fminf(rate * dt, 1);
     } else {
         bool turning_in = fabsf(steer_in) > fabsf(x->steer_s) || steer_in * x->steer_s < 0;
@@ -507,7 +520,7 @@ static void step_car(int ci, float dt)
         }
         Vector3 lh = left_h(fh);
         float vl = dot2(hv[w], fh), vs = dot2(hv[w], lh);
-        float mu = tn->grip * (front ? 1.05f : 1.0f);
+        float mu = tn->grip * env_tire_grip() * (front ? 1.05f : 1.0f);
         float fmax = mu * Nw;
         Vector3 f2 = V(0, 0, 0);
         Vector3 rlow = V(rl.x, rl.y * 0.2f, rl.z);
@@ -571,10 +584,12 @@ static void step_car(int ci, float dt)
     (void)side_load;
     if (player && (ground[0] || ground[1]) && (ground[2] || ground[3])) {
         // let the tail swing with the handbrake and settle once it's released
-        float damp = c->handbrake ? 0.55f : 1.15f + 4 * slide;
+        float damp = c->handbrake ? 0.55f : (car_easy_driving ? 3.5f + 6 * slide : 1.15f + 4 * slide);
         torque.y -= c->angvel.y * damp * mass;
         if (!c->handbrake && vlong_body > 0)
             force = Vector3Subtract(force, Vector3Scale(left_h(norm2(fwd)), mass * side_speed * slide * 1.35f));
+        if (car_easy_driving && !c->handbrake)
+            force = Vector3Subtract(force, Vector3Scale(left_h(norm2(fwd)), mass * side_speed * 3.5f * env_tire_grip()));
     }
     c->skid += (clampf(maxskid, 0, 1) - c->skid) * fminf(1, 14 * dt);
 
@@ -696,9 +711,16 @@ static void impact(int ci, Vector3 at, Vector3 n, float vn)
 static void world_collide(int ci)
 {
     Car *c = &cars[ci];
+    if (real_city_active) {
+        Vector4 bounds = world_limits();
+        float x = Clamp(c->pos.x, bounds.x + 3, bounds.z - 3);
+        float z = Clamp(c->pos.z, bounds.y + 3, bounds.w - 3);
+        if (x != c->pos.x) { c->pos.x = x; c->vel.x = 0; }
+        if (z != c->pos.z) { c->pos.z = z; c->vel.z = 0; }
+    }
     Foot f = foot_of(c);
-    BoundingBox bb[48];
-    int nb = world_boxes(c->pos, f.hl + f.hw + 1.5f, bb, 48);
+    BoundingBox bb[128];
+    int nb = world_boxes(c->pos, f.hl + f.hw + 1.5f, bb, (real_city_active || country_active) ? 128 : 48);
     float bottom = origin_of(c).y + 0.28f, top = origin_of(c).y + car_models[c->model].size.y;
     float mass = car_models[c->model].mass_kg, ix, iy, iz;
     inertia(c, &ix, &iy, &iz);
@@ -1096,7 +1118,7 @@ static bool ai_lane_drive(int ci, float dt, int mode, Vector3 goal, float v_goal
     for (int i = 0; i < ns && !reckless; i++) {
         Lane *l = &lanes[segs[i].id];
         if (l->light >= 0) {
-            float stop = segs[i].start + segs[i].len - hl - 0.4f;
+            float stop = segs[i].start + segs[i].len - l->stop - hl - 0.4f;
             if (stop < -1.5f || stop > 90) continue;
             int st = light_state(l->light);
             bool halt = st == 2 || (st == 1 && v * v / (2 * 4.0f) < stop);
@@ -1393,8 +1415,8 @@ static bool spot_free(Vector3 p, float yaw, int model, float clear)
         Vector3 n; float d;
         if (sat(&f, &o, &n, &d)) return false;
     }
-    BoundingBox bb[16];
-    int nb = world_boxes(p, 6, bb, 16);
+    BoundingBox bb[96];
+    int nb = world_boxes(p, 6, bb, (real_city_active || country_active) ? 96 : 16);
     for (int i = 0; i < nb; i++) {
         if (bb[i].max.y < 0.4f) continue;
         Foot bf = { V((bb[i].min.x + bb[i].max.x) * 0.5f, 0, (bb[i].min.z + bb[i].max.z) * 0.5f), V(1, 0, 0), V(0, 0, 1),
@@ -1415,6 +1437,34 @@ static int count_ai(int kind)
     return n;
 }
 
+void cars_city_start(void)
+{
+    int best = -1;
+    float distance = 1e9f;
+    Vector3 start = {0}, pos = {0}, dir = {0};
+    for (int i = 0; i < nlanes; i++) {
+        Lane *l = &lanes[i];
+        if (l->len < 24 || !l->nnext) continue;
+        Vector3 at = Vector3Lerp(l->a, l->b, 0.5f);
+        float d = at.x * at.x + at.z * at.z;
+        Vector4 bounds = world_limits();
+        if (d >= distance || at.x < bounds.x + 30 || at.x > bounds.z - 30 || at.z < bounds.y + 30 || at.z > bounds.w - 30) continue;
+        Vector3 f = norm2(Vector3Subtract(l->b, l->a));
+        float yaw = atan2f(f.x, f.z);
+        if (!spot_free(at, yaw, CAR_COMPACT, 0.5f)) continue;
+        Vector3 p = Vector3Add(at, V(f.z * 2.6f, 0, -f.x * 2.6f));
+        if (world_push(&p, 0.4f, 1.8f)) continue;
+        best = i; distance = d; start = at; pos = p; dir = f;
+    }
+    if (best < 0) { fprintf(stderr, "city start: no clear car-sized road found\n"); return; }
+    int ci = car_spawn(CAR_COMPACT, start, atan2f(dir.x, dir.z), AI_PARKED);
+    if (ci < 0) return;
+    peds[PLAYER].pos = pos;
+    peds[PLAYER].yaw = cam_yaw = atan2f(dir.x, dir.z);
+    police_pos = pos;
+    fprintf(stderr, "city start: car %d, lane %d at %.1f %.1f\n", ci, best, start.x, start.z);
+}
+
 static bool try_spawn_traffic(Vector3 around, float rmin)
 {
     if (nlanes <= 0) return false;
@@ -1424,8 +1474,15 @@ static bool try_spawn_traffic(Vector3 around, float rmin)
         int l = nearest_lane(V(around.x + sinf(a) * r, 0, around.z + cosf(a) * r), 25);
         if (l < 0) continue;
         Lane *L = &lanes[l];
-        if (L->light < 0 || L->len < 25 || L->nnext == 0) continue;
+        if ((!real_city_active && !country_active && L->light < 0) || L->len < 25 || L->nnext == 0) continue;
         float t = frand(5, L->len - 12);
+        /* Never spawn moving traffic on top of a signal's stop line: it could not stop in time. */
+        bool near_line = L->light >= 0 && L->len - L->stop - t < 30;
+        for (int k = 0; k < L->nnext && !near_line; k++) {
+            const Lane *N = &lanes[L->next[k]];
+            near_line = N->light >= 0 && L->len - t + N->len - N->stop < 30;
+        }
+        if (near_line) continue;
         Vector3 d = norm2(Vector3Subtract(L->b, L->a));
         Vector3 p = Vector3Add(L->a, Vector3Scale(d, t));
         float dist = len2(Vector3Subtract(p, around));
@@ -1509,7 +1566,8 @@ static void manage_population(void)
     bool far = d > 180 && !in_view(c->pos, 330);   // recycled into the ring near the player
     bool wedged = (c->ai == AI_TRAFFIC || c->ai == AI_FLEE) && c->stuck_s > 8 && !in_view(c->pos, 400);
     bool junk = (c->ai == AI_NONE || c->ai == AI_WRECK || c->ai == AI_PARKED) && d > 300 && !in_view(c->pos, 500);
-    bool off_world = fabsf(c->pos.x) > WORLD_HALF + 60 || fabsf(c->pos.z) > WORLD_HALF + 60;
+    Vector4 bounds = world_limits();
+    bool off_world = c->pos.x < bounds.x - 60 || c->pos.x > bounds.z + 60 || c->pos.z < bounds.y - 60 || c->pos.z > bounds.w + 60;
     if ((far && (c->ai == AI_TRAFFIC || c->ai == AI_FLEE)) || wedged || junk || off_world || c->pos.y < -5.5f) car_remove(i);
 }
 
@@ -1613,6 +1671,36 @@ static void test_tick(float dt);
 static void test_timing(struct timespec *t0);
 #endif
 
+/* OOP_SIGNAL_TRACE=1: traffic whose front bumper crosses a signalised stop line, and how many on red. */
+static void signal_trace(void)
+{
+    static float prev_gap[MAX_CARS];
+    static int prev_l[MAX_CARS], crossed, ran_red, frames;
+    int waiting = 0, traffic = 0, moving = 0;
+    for (int i = 0; i < MAX_CARS; i++) {
+        Car *c = &cars[i];
+        int l = c->used && c->ai == AI_TRAFFIC ? c->lane : -1;
+        traffic += l >= 0;
+        moving += l >= 0 && fabsf(car_speed(c)) > 1.0f;
+        /* First signalised lane on the route ahead and the front bumper's gap to its stop line. */
+        int sl = -1;
+        float gap = 0, start = -c->lane_t;
+        for (int k = 0; l >= 0 && k < 4 && ex[i].route[k] >= 0; k++) {
+            Lane *L = &lanes[ex[i].route[k]];
+            if (L->light >= 0) { sl = ex[i].route[k]; gap = start + L->len - L->stop - half_l(c); break; }
+            start += L->len;
+        }
+        if (sl < 0) { prev_l[i] = -1; continue; }
+        int st = light_state(lanes[sl].light);
+        if (prev_l[i] == sl && prev_gap[i] > 0 && gap <= 0) { crossed++; ran_red += st == 2; }
+        if (st == 2 && fabsf(car_speed(c)) < 0.5f && gap > 0 && gap < 12) waiting++;
+        prev_l[i] = sl;
+        prev_gap[i] = gap;
+    }
+    if (++frames % 600 == 0)
+        printf("signals: crossed %d ran_red %d waiting_at_red %d (traffic %d, moving %d)\n", crossed, ran_red, waiting, traffic, moving);
+}
+
 void cars_tick(float dt)
 {
 #ifdef CAR_TEST
@@ -1621,6 +1709,9 @@ void cars_tick(float dt)
     test_tick(dt);
 #endif
     manage_population();
+    static int trace = -1;
+    if (trace < 0) trace = getenv("OOP_SIGNAL_TRACE") != NULL;
+    if (trace) signal_trace();
 #ifdef CAR_TEST
     dbg("start");
 #endif

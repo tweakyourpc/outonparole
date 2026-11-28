@@ -1,0 +1,21 @@
+# Recorded button actions only; these must survive the existing 20-byte replay format.
+0.1 tap clock
+0.2 tap weather
+0.3 tap clock
+0.35 tap clock
+0.4 tap weather
+0.5 shot frozen-a
+1.0 shot frozen-b
+1.1 tap clock
+1.5 shot real-time
+1.6 tap clock
+2.0 shot fast
+2.1 tap clock
+2.2 hold next
+2.3 tap clock
+2.4 release next
+2.5 shot shifted
+3.0 shot rain
+3.1 tap weather
+6.0 shot fog
+6.1 end

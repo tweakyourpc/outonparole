@@ -1,4 +1,8 @@
 #include "game.h"
+#include "ped.h"
+#include "environment.h"
+#include "real_sky.h"
+#include "radio.h"
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +16,10 @@ uint64_t ticks;
 
 static uint32_t rng = 0x9e3779b9;
 static float mode_s;
+static bool quit_requested;
+static int exit_code;
+static bool menu_release;
+static bool hide_hud;          /* --no-hud: clean frames for footage and photos */
 
 uint32_t rnd(void)
 {
@@ -32,11 +40,14 @@ static float script_look_x, script_look_y;
 static uint16_t script_tap;
 
 static const char *btn_names[] = { "fire", "aim", "jump", "sprint", "enter", "reload", "next", "prev",
-                                   "horn", "map", "pause", "cam", "radio", "crouch" };
+                                   "horn", "map", "pause", "cam", "radio", "crouch", "weather", "clock" };
 
 static uint16_t btn_bit(const char *name)
 {
-    for (int i = 0; i < 14; i++)
+    if (!strcmp(name, "flight")) return BTN_CLOCK | BTN_CAM;
+    if (!strcmp(name, "view")) return BTN_CLOCK | BTN_RELOAD;
+    if (!strcmp(name, "assist")) return BTN_CLOCK | BTN_HORN;
+    for (int i = 0; i < 16; i++)
         if (!strcmp(name, btn_names[i])) return 1 << i;
     fprintf(stderr, "script: unknown button %s\n", name);
     return 0;
@@ -67,6 +78,14 @@ static char shot_name[64];
 // script time keeps running while paused, game_s doesn't
 static float script_s;
 
+static int view_named(const char *v)
+{
+    if (!strcmp(v, "ascii")) return VIEW_ASCII;
+    if (!strcmp(v, "pixel") || !strcmp(v, "block")) return VIEW_PIXEL;
+    if (!strcmp(v, "cyber")) return VIEW_CYBER;
+    return VIEW_NORMAL;
+}
+
 static bool script_step(Input *in)
 {
     script_tap = 0;
@@ -77,9 +96,16 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "hold")) script_in.held |= btn_bit(c->arg);
         else if (!strcmp(c->cmd, "release")) script_in.held &= ~btn_bit(c->arg);
         else if (!strcmp(c->cmd, "tap")) script_tap |= btn_bit(c->arg);
-        else if (!strcmp(c->cmd, "hours")) day_hours = c->x;
+        else if (!strcmp(c->cmd, "hours")) env_set_hour(c->x);
+        else if (!strcmp(c->cmd, "weather")) env_set_weather(c->arg, 1);
+        else if (!strcmp(c->cmd, "timescale")) env_clock_rate = Clamp(c->x, 0, 6000);
         else if (!strcmp(c->cmd, "shot")) { want_shot = true; snprintf(shot_name, sizeof shot_name, "%s", c->arg); }
         else if (!strcmp(c->cmd, "teleport")) { peds[PLAYER].pos = (Vector3){ c->x, 0, c->y }; }
+        else if (!strcmp(c->cmd, "face")) { cam_yaw = peds[PLAYER].yaw = c->x; }
+        else if (!strcmp(c->cmd, "respawn")) respawn(!strcmp(c->arg, "hospital") ? hospital_pos : police_pos);
+        else if (!strcmp(c->cmd, "flight")) camera_drone_set(c->x != 0);
+        else if (!strcmp(c->cmd, "view")) render_view = view_named(c->arg);
+        else if (!strcmp(c->cmd, "quit")) { quit_requested = true; exit_code = EXIT_QUIT_APP; return false; }
         else if (!strncmp(c->cmd, "drone", 5)) drone_cmd(c->cmd, c->v);
         else if (!strcmp(c->cmd, "end")) return false;
     }
@@ -120,6 +146,14 @@ static Input read_input(void)
     if (IsKeyDown(KEY_E) || GetMouseWheelMove() < 0) h |= BTN_NEXT;
     if (IsKeyDown(KEY_Q) || GetMouseWheelMove() > 0) h |= BTN_PREV;
     if (IsKeyDown(KEY_H)) h |= BTN_HORN;
+    if (IsKeyDown(KEY_F5)) h |= BTN_CLOCK | BTN_CAM;
+    if (IsKeyDown(KEY_F6)) h |= BTN_CLOCK | BTN_RELOAD;
+    if (IsKeyDown(KEY_F8)) h |= BTN_CLOCK | BTN_HORN;
+    if (IsKeyDown(KEY_F7)) h |= BTN_CLOCK | BTN_SPRINT;
+    if (IsKeyDown(KEY_F3)) h |= BTN_WEATHER;
+    if (IsKeyDown(KEY_F4)) h |= BTN_CLOCK;
+    if (IsKeyDown(KEY_LEFT_BRACKET)) h |= BTN_CLOCK | BTN_PREV;
+    if (IsKeyDown(KEY_RIGHT_BRACKET)) h |= BTN_CLOCK | BTN_NEXT;
     if (IsKeyDown(KEY_M)) h |= BTN_MAP;
     if (IsKeyDown(KEY_ESCAPE) || IsKeyDown(KEY_P)) h |= BTN_PAUSE;
     if (IsKeyDown(KEY_V)) h |= BTN_CAM;
@@ -152,6 +186,11 @@ static Input read_input(void)
         if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_THUMB)) h |= BTN_CAM;
         if (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) h |= BTN_RADIO;
     }
+    if (menu_release) {
+        if (!h) menu_release = false;
+        h = 0;
+        in.mx = in.my = in.lx = in.ly = 0;
+    }
     in.held = h;
     in.hit = h & ~last_held;
     last_held = h;
@@ -162,7 +201,14 @@ void respawn(Vector3 at)
 {
     Ped *p = &peds[PLAYER];
     if (p->car >= 0) { cars[p->car].driver = -1; p->car = -1; }
-    p->pos = at;
+    p->pos = world_safe_spawn(at);
+    if (real_city_active || country_active) {
+        int lane = nearest_lane(p->pos, 30);
+        if (lane >= 0) {
+            Vector3 d = Vector3Subtract(lanes[lane].b, lanes[lane].a);
+            cam_yaw = p->yaw = atan2f(d.x, d.z);
+        }
+    }
     p->vel = (Vector3){0};
     p->health = 100;
     p->armor = 0;
@@ -174,6 +220,27 @@ void respawn(Vector3 at)
 
 static void tick(const Input *in)
 {
+    Input controls = *in;
+    if (in->hit & BTN_WEATHER) env_cycle_weather();
+    if (in->hit & BTN_RADIO) radio_next();
+    if (in->hit & BTN_CLOCK) {
+        if (in->held & BTN_CAM) camera_drone_set(!camera_drone_active());
+        else if (in->held & BTN_RELOAD) render_view = (render_view + 1) % VIEW_COUNT;
+        else if (in->held & BTN_HORN) car_easy_driving = !car_easy_driving;
+        else if (in->held & BTN_SPRINT) {
+            car_mouse_steer = !car_mouse_steer;
+            hud_msg(car_mouse_steer ? "Mouse steering on. Hold right mouse to look around" : "Mouse steering off. A/D steer, mouse looks", 3);
+        }
+        else if (in->held & BTN_PREV) env_shift_hours(-1);
+        else if (in->held & BTN_NEXT) env_shift_hours(1);
+        else env_cycle_clock();
+    }
+    /* Bracket keys reuse clock+weapon bits, preserving existing 20-byte replays. */
+    if (in->held & BTN_CLOCK) {
+        controls.held &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT);
+        controls.hit &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT);
+    }
+    in = &controls;
     if (mode == MODE_PAUSE) {
         if (in->hit & BTN_PAUSE) mode = MODE_PLAY;
         return;
@@ -181,11 +248,14 @@ static void tick(const Input *in)
     if (mode == MODE_PLAY && (in->hit & BTN_PAUSE)) { mode = MODE_PAUSE; return; }
 
     world_tick(DT);
-    peds_tick(in, DT);
+    env_tick(DT);
+    Input parked = { .held = peds[PLAYER].car >= 0 ? BTN_JUMP : 0 };
+    peds_tick(camera_drone_active() ? &parked : in, DT);
     cars_tick(DT);
-    combat_tick(in, DT);
-    jobs_tick(in, DT);
-    missions_tick(in, DT);
+    if (country_active) rural_tick(DT);
+    combat_tick(camera_drone_active() ? &parked : in, DT);
+    if (!country_active) jobs_tick(camera_drone_active() ? &parked : in, DT);
+    if (!country_active) missions_tick(camera_drone_active() ? &parked : in, DT);
     cops_tick(DT);
     fx_tick(DT);
     audio_tick(DT);
@@ -266,15 +336,42 @@ static void save_shot(RenderTexture2D rt)
     ExportImage(img, path);
     UnloadImage(img);
     printf("shot %s at %.2f s\n", path, game_s);
+    Ped *p = &peds[PLAYER];
+    Vector3 pos = p->car >= 0 ? cars[p->car].pos : p->pos;
+    printf("state %s: car=%d x=%.2f z=%.2f speed=%.2f\n", shot_name, p->car, pos.x, pos.z,
+           p->car >= 0 ? car_speed(&cars[p->car]) : Vector3Length(p->vel));
+    printf("environment %s: weather=%s hour=%.3f day=%d rate=%.0f wet=%.3f grip=%.3f\n", shot_name,
+           env_weather_name(), day_hours, env_day, env_clock_rate, env_wetness, env_tire_grip());
+    printf("explorer %s: drone=%d camera=%.3f,%.3f,%.3f view=%s easy=%d health=%.1f\n", shot_name,
+           camera_drone_active(), cam.position.x, cam.position.y, cam.position.z, render_view_name(), car_easy_driving, p->health);
+    printf("sky %s: lat=%.5f lon=%.5f sun=%.4f moon=%.4f\n", shot_name, real_sky_latitude(), real_sky_longitude(), real_sky_altitude_deg(), real_sky_moon_light());
+    if (country_active) {
+        int alive, cut, livestock, tractors;
+        rural_stats(&alive, &cut, &livestock, &tractors);
+        printf("rural %s: corn=%d+%d livestock=%d tractors=%d\n", shot_name, alive, cut, livestock, tractors);
+    }
+    if (p->car >= 0) {
+        Car *c = &cars[p->car];
+        Vector3 f = car_fwd(c);
+        printf("handling %s: side=%.4f spin=%.4f health=%.2f\n", shot_name, c->vel.x * f.z - c->vel.z * f.x, c->angvel.y, c->health);
+    }
 }
 
 int main(int argc, char **argv)
 {
     uint32_t seed = 1;
     const char *script = NULL, *replay = NULL, *record = NULL, *save_inputs = NULL;
+    real_city_path = NULL;
+    real_city_time = 0;
+    country_active = 1;
     float seconds = 0, hours = 17.5f;
     int w = 1600, h = 900;
-    bool fast = false, hidden = false;
+    bool fast = false, hidden = false, require_city = false, steer_set = false, world_set = false;
+    const char *world_name = "country";
+    const char *weather_name = "clear";
+    float clock_rate = 60;
+    bool start_drone = false;
+    double sky_lat = 40.7128, sky_lon = -74.006;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
@@ -286,13 +383,46 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--seconds")) { seconds = (float)atof(v); i++; }
         else if (!strcmp(a, "--size")) { sscanf(v, "%dx%d", &w, &h); i++; }
         else if (!strcmp(a, "--hours")) { hours = (float)atof(v); i++; }
+        else if (!strcmp(a, "--sky-site")) { if (sscanf(v, "%lf,%lf", &sky_lat, &sky_lon) != 2 || !isfinite(sky_lat + sky_lon) || fabs(sky_lat) > 90 || fabs(sky_lon) > 180) return 1; i++; }
+        else if (!strcmp(a, "--drone")) start_drone = true;
+        else if (!strcmp(a, "--driving")) { car_easy_driving = strcmp(v, "classic") != 0; i++; }
+        else if (!strcmp(a, "--steer")) { car_mouse_steer = strcmp(v, "keys") != 0; steer_set = true; i++; }
+        else if (!strcmp(a, "--view")) { render_view = view_named(v); i++; }
+        else if (!strcmp(a, "--radio")) { radio_load(v); i++; }
+        else if (!strcmp(a, "--no-hud")) hide_hud = true;
+        else if (!strcmp(a, "--weather")) { weather_name = v; i++; }
+        else if (!strcmp(a, "--time-scale")) { clock_rate = (float)atof(v); i++; }
+        else if (!strcmp(a, "--world")) { world_name = v; world_set = true; i++; }
+        else if (!strcmp(a, "--city")) { real_city_path = !strcmp(v, "none") ? NULL : v; country_active = 0; i++; }
+        else if (!strcmp(a, "--city-name")) { real_city_name = v; i++; }
+        else if (!strcmp(a, "--require-city")) require_city = true;
+        else if (!strcmp(a, "--realdate")) { real_city_time = strtoll(v, NULL, 10); i++; }
         else if (!strcmp(a, "--shots")) { shot_dir = v; i++; }
         else if (!strcmp(a, "--debug")) { debug_parse(v); i++; }
         else if (!strcmp(a, "--fast")) fast = true;
         else if (!strcmp(a, "--hidden")) hidden = true;
         else { fprintf(stderr, "unknown option %s\n", a); return 1; }
     }
+    if (world_set) {
+        if (!strcmp(world_name, "country")) { country_active = 1; real_city_path = NULL; }
+        else if (!strcmp(world_name, "procedural")) { country_active = 0; real_city_path = NULL; }
+        else if (!strcmp(world_name, "city")) {
+            country_active = 0;
+            if (!real_city_path) real_city_path = "assets/osm/manhattan.osmcity";
+        } else {
+            fprintf(stderr, "use --world country|procedural|city\n");
+            return 1;
+        }
+    }
+    env_init();
+    if (!env_set_weather(weather_name, 1) || !isfinite(clock_rate) || clock_rate < 0 || clock_rate > 6000) {
+        fprintf(stderr, "use --weather clear|overcast|rain|fog and --time-scale 0..6000\n");
+        return 1;
+    }
+    env_clock_rate = clock_rate;
     bool offscreen = record || script || replay;
+    /* Scripts and replays were written for key steering; their look input must not steer. */
+    if ((script || replay) && !steer_set) car_mouse_steer = false;
     shot_w = w; shot_h = h;
     audio_offline = offscreen;
 
@@ -310,9 +440,21 @@ int main(int argc, char **argv)
     render_init();
     audio_init();
     world_build(seed);
-    day_hours = hours;
+    if (!real_city_active) {
+        if (!real_city_time) {
+            long long offset = (long long)round(sky_lon / 15) * 3600;
+            real_city_time = ((time(NULL) + offset) / 86400) * 86400 - offset;
+        }
+        real_sky_configure(sky_lat, sky_lon, real_city_time);
+    }
+    if (require_city && !real_city_active) { CloseWindow(); return 1; }
+    env_set_hour(hours);
     respawn(police_pos);
+    if (country_active) rural_init(seed);
+    if (real_city_active || country_active) cars_city_start();
     for (int i = 0; i < 40; i++) tick(&(Input){0}); // let traffic and people spread out
+    if (start_drone) { camera_drone_set(true); camera_update(&(Input){0}, DT); }
+    else hud_msg("F: enter car. F5: fly. Esc: menu and quit.", 5);
     game_s = 0;
     ticks = 0;
 
@@ -343,7 +485,19 @@ int main(int argc, char **argv)
     if (record) rec_open(&rec, record, shot_w, shot_h, TICK_HZ);
 
     float acc = 0;
-    while (!WindowShouldClose()) {
+    bool live_ready = false;
+    while (!quit_requested && !WindowShouldClose()) {
+        if (!offscreen && IsKeyPressed(KEY_F2)) break;
+        if (!offscreen && (IsKeyPressed(KEY_Q) && (mode == MODE_PAUSE || IsKeyDown(KEY_LEFT_CONTROL)))) {
+            exit_code = EXIT_QUIT_APP; break;
+        }
+        if (!offscreen && mode == MODE_PAUSE) {
+            int action = hud_pause_action(GetScreenWidth(), GetScreenHeight());
+            if (action == PAUSE_RESUME) { mode = MODE_PLAY; menu_release = true; }
+            else if (action == PAUSE_BACK) menu_release = true;   /* Esc closed the credits; don't also resume */
+            else if (action == PAUSE_CITY) break;
+            else if (action == PAUSE_QUIT) { exit_code = EXIT_QUIT_APP; break; }
+        }
         if (offscreen) {
             Input in = {0};
             if (script && !script_step(&in)) break;
@@ -356,7 +510,7 @@ int main(int argc, char **argv)
                 BeginTextureMode(rt);
                 render_frame(shot_w, shot_h);
                 debug_draw();
-                hud_draw(shot_w, shot_h);
+                if (!hide_hud) hud_draw(shot_w, shot_h);
                 EndTextureMode();
                 if (record) rec_frame(&rec, rt.texture.id);
                 if (want_shot) { save_shot(rt); want_shot = false; }
@@ -385,18 +539,22 @@ int main(int argc, char **argv)
             pending.hit = 0;
             acc -= DT;
         }
-        if (mode == MODE_PAUSE) EnableCursor(); else if (IsCursorHidden() == false) DisableCursor();
+        /* raylib's EnableCursor recentres the pointer, so only call it on entering the menu. */
+        if (mode == MODE_PAUSE) { if (IsCursorHidden()) EnableCursor(); }
+        else if (!IsCursorHidden()) DisableCursor();
         if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
 
         BeginDrawing();
         render_frame(GetScreenWidth(), GetScreenHeight());
         debug_draw();
-        hud_draw(GetScreenWidth(), GetScreenHeight());
+        if (!hide_hud || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
         EndDrawing();
+        if (!live_ready) { fprintf(stderr, "ready: interactive frame\n"); live_ready = true; }
     }
 
+    if (!offscreen && WindowShouldClose()) exit_code = EXIT_QUIT_APP;
     if (record) rec_close(&rec);
     if (inputs) fclose(inputs);
     CloseWindow();
-    return 0;
+    return exit_code;
 }

@@ -1,8 +1,12 @@
 #include "city.h"
+#include "osm_city.h"
+#include "real_sky.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 // native threads: pulling in winpthreads for one fork/join costs 20 KB
 typedef struct { void *(*fn)(void *); void *arg; void *h; } Thread;
@@ -24,9 +28,19 @@ Lane *lanes; int nlanes;
 WalkNode *walk; int nwalk;
 Shop *shops; int nshops;
 Vector3 hospital_pos, police_pos;
+const char *real_city_path;
+const char *real_city_name;
+long long real_city_time;
+int real_city_active;
+int country_active;
+static CountryField country_field_list[96];
+static int n_country_fields;
 GLuint world_tex, sig_tex;
 Vector2 layer_cells[L_COUNT];
 
+/* Signal groups: two per signalised junction, stored in a 256 x 16 texture. */
+#define SIG_GROUPS 4096
+#define SIG_TEX_W 256
 #define CHN 32
 #define CHS 64.0f
 #define CH0 (-1024.0f)
@@ -710,6 +724,8 @@ static void *paint_job(void *arg)
     return NULL;
 }
 
+static void paint_street_sheets(uint8_t *data);
+
 static void texture_build(void)
 {
     facade_defs();
@@ -725,6 +741,7 @@ static void texture_build(void)
     }
     for (int t = 0; t < NT_THREADS; t++) thread_join(&th[t]);
     for (int s = 0; s < 4; s++) paint_sign_sheet(data + (size_t)(L_SIGN0 + s) * TS * TS * 4, s);
+    paint_street_sheets(data);
 
     glGenTextures(1, &world_tex);
     glBindTexture(GL_TEXTURE_2D_ARRAY, world_tex);
@@ -739,7 +756,7 @@ static void texture_build(void)
 
     glGenTextures(1, &sig_tex);
     glBindTexture(GL_TEXTURE_2D, sig_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 256, 1, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, SIG_TEX_W, SIG_GROUPS / SIG_TEX_W, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2527,8 +2544,9 @@ static void build_blocks(void)
 // ---------------------------------------------------------------- traffic lights
 
 static float clock_s;
-static float sig_off[256];
-static uint8_t sig_state[256];
+static float sig_off[SIG_GROUPS / 2];
+static uint8_t sig_state[SIG_GROUPS];
+static int osm_sig_groups;
 
 static int phase_state(float t)
 {
@@ -2539,7 +2557,8 @@ static int phase_state(float t)
 
 static void sig_update(void)
 {
-    for (int g = 0; g < ngx * ngz * 2 && g < 256; g++) {
+    int groups = real_city_active ? osm_sig_groups : ngx * ngz * 2;
+    for (int g = 0; g < groups && g < SIG_GROUPS; g++) {
         float t = fmodf(clock_s + sig_off[g / 2], 33.0f);
         if (g & 1) t = fmodf(t + 33.0f - 16.5f, 33.0f);
         sig_state[g] = (uint8_t)phase_state(t);
@@ -2550,15 +2569,13 @@ void world_tick(float dt)
 {
     clock_s += dt;
     sig_update();
-    day_hours += dt / 60.0f;
-    if (day_hours >= 24) day_hours -= 24;
 }
 
-int light_state(int light) { return light < 0 || light >= 256 ? 0 : sig_state[light]; }
+int light_state(int light) { return light < 0 || light >= SIG_GROUPS ? 0 : sig_state[light]; }
 
 bool walk_light_ok(int light)
 {
-    if (light < 0 || light >= 256) return true;
+    if (light < 0 || light >= SIG_GROUPS) return true;
     return sig_state[light] == 2 && sig_state[light ^ 1] == 0;
 }
 
@@ -2566,7 +2583,7 @@ void world_frame(void)
 {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, sig_tex);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RED, GL_UNSIGNED_BYTE, sig_state);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SIG_TEX_W, SIG_GROUPS / SIG_TEX_W, GL_RED, GL_UNSIGNED_BYTE, sig_state);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -2576,8 +2593,17 @@ typedef struct { int first, n; } Seg;
 static Seg seg[MAXL][MAXL][4];
 static const int DX[4] = { 1, 0, -1, 0 }, DZ[4] = { 0, 1, 0, -1 };
 
+static int clanes;
+
 static int new_lane(Vector3 a, Vector3 b, float speed, int light)
 {
+    if (nlanes >= clanes) {
+        int cap = clanes ? clanes * 2 : 1024;
+        Lane *grown = realloc(lanes, (size_t)cap * sizeof *lanes);
+        if (!grown) { fprintf(stderr, "city: out of memory growing lanes\n"); exit(1); }
+        lanes = grown;
+        clanes = cap;
+    }
     Lane *l = &lanes[nlanes];
     *l = (Lane){ a, b, { -1, -1, -1 }, 0, light, Vector3Distance(a, b), speed };
     return nlanes++;
@@ -2618,7 +2644,8 @@ static void connector(int from, int to, int turn, float speed)
 
 static void build_lanes(void)
 {
-    lanes = calloc(30000, sizeof(Lane));
+    clanes = 30000;
+    lanes = calloc((size_t)clanes, sizeof(Lane));
     nlanes = 0;
     for (int i = 0; i < ngx; i++)
         for (int j = 0; j < ngz; j++)
@@ -2844,10 +2871,17 @@ static bool on_pier(float x, float z)
     return false;
 }
 
-bool is_water(float x, float z) { return world_coast(x, z) < -1.7f && !on_pier(x, z); }
+bool is_water(float x, float z)
+{
+    (void)x; (void)z;
+    if (country_active || real_city_active) return false;
+    return world_coast(x, z) < -1.7f && !on_pier(x, z);
+}
 
 float ground_y(float x, float z)
 {
+    (void)x; (void)z;
+    if (country_active || real_city_active) return 0;
     if (on_pier(x, z)) return 0.05f;
     if (is_water(x, z)) return -2;
     if (x > xmin_o && x < xmax_o && z > zmin_o && z < zmax_o) {
@@ -3075,6 +3109,811 @@ void world_draw(int pass)
     if (pass == PASS_MAIN) { world_draw_part(GEO_WATER); world_draw_part(GEO_GLASS); }
 }
 
+// ---------------------------------------------------------------- rural world
+
+static const float country_rx[9] = { -840, -620, -385, -150, 70, 295, 520, 745, 875 };
+static const float country_rz[9] = { -860, -635, -400, -165, 55, 285, 515, 740, 870 };
+
+static bool country_town_cell(int i, int j)
+{
+    return (i == 1 && j == 1) || (i == 5 && j == 1) || (i == 2 && j == 5) ||
+           (i == 6 && j == 4) || (i == 6 && j == 7);
+}
+
+static Mat country_grass(float x, float z)
+{
+    float n = pnoise(x * 0.012f, z * 0.012f, 1 << 16, 91) * 36 +
+              pnoise(x * 0.07f, z * 0.07f, 1 << 16, 92) * 14;
+    int g = (int)(150 + n), r = (int)(g * 0.72f), b = (int)(g * 0.55f);
+    return M(L_GRASS, (r << 16) | (g << 8) | b);
+}
+
+static void country_ground(void)
+{
+    for (float z = -960; z < 960; z += 32)
+        for (float x = -960; x < 960; x += 32)
+            hq(GEO_GROUND, x, z, x + 32, z + 32, -0.03f, country_grass(x + 16, z + 16));
+}
+
+static void country_roads(void)
+{
+    M_ASPHALT = M(L_ASPHALT, 0xffffff);
+    Mat shoulder = M(L_GRAVEL, 0xb8ad98);
+    Mat line = M(L_YELLOW, 0xffffff);
+    for (int i = 0; i < ngx; i++) {
+        hq(GEO_GROUND, gx[i] - rhx[i] - 2.4f, -900, gx[i] + rhx[i] + 2.4f, 900, -0.012f, shoulder);
+        hq(GEO_GROUND, gx[i] - rhx[i], -900, gx[i] + rhx[i], 900, 0, M_ASPHALT);
+        paint_strip(V3(gx[i], 0, -880), V3(gx[i], 0, 880), 0.28f, line, 9);
+    }
+    for (int j = 0; j < ngz; j++) {
+        hq(GEO_GROUND, -900, gz[j] - rhz[j] - 2.4f, 900, gz[j] + rhz[j] + 2.4f, -0.012f, shoulder);
+        hq(GEO_GROUND, -900, gz[j] - rhz[j], 900, gz[j] + rhz[j], 0, M_ASPHALT);
+        paint_strip(V3(-880, 0, gz[j]), V3(880, 0, gz[j]), 0.28f, line, 9);
+    }
+}
+
+static void fence_run(float x0, float z0, float x1, float z1, Mat post, Mat rail)
+{
+    float len = fmaxf(fabsf(x1 - x0), fabsf(z1 - z0));
+    int n = (int)fmaxf(1, ceilf(len / 14.0f));
+    for (int k = 0; k <= n; k++) {
+        float t = (float)k / n, x = mixf(x0, x1, t), z = mixf(z0, z1, t);
+        sbox(x - 0.09f, 0, z - 0.09f, x + 0.09f, 1.35f, z + 0.09f, post, post);
+        if (k == n) continue;
+        float u = (float)(k + 1) / n, nx = mixf(x0, x1, u), nz = mixf(z0, z1, u);
+        for (int rail_y = 0; rail_y < 2; rail_y++) {
+            float y = 0.55f + rail_y * 0.45f;
+            sbox(fminf(x, nx), y, fminf(z, nz), fmaxf(x, nx) + 0.02f, y + 0.08f, fmaxf(z, nz) + 0.02f, rail, rail);
+        }
+    }
+}
+
+static void country_fence(Rect r, Mat post, Mat rail)
+{
+    fence_run(r.x0, r.z0, r.x1, r.z0, post, rail);
+    fence_run(r.x1, r.z0, r.x1, r.z1, post, rail);
+    fence_run(r.x1, r.z1, r.x0, r.z1, post, rail);
+    fence_run(r.x0, r.z1, r.x0, r.z0, post, rail);
+}
+
+static void country_gable(float x0, float x1, float z0, float z1, float y, float h, Mat m)
+{
+    float mid = (x0 + x1) * 0.5f;
+    quadv(GEO_SOLID, V3(x0, y, z1), V3(mid - x0, h, 0), V3(0, 0, z0 - z1), 0, 0, 1, 1, m);
+    quadv(GEO_SOLID, V3(mid, y + h, z1), V3(x1 - mid, -h, 0), V3(0, 0, z0 - z1), 0, 0, 1, 1, m);
+    vfm(GEO_SOLID, 0, x0, x1, z0, y, y + h, m);
+    vfm(GEO_SOLID, 1, x0, x1, z1, y, y + h, m);
+}
+
+static void country_house(float x, float z, float w, float d, float h, int style)
+{
+    static const int walls[4] = { 0xd8c7a8, 0xc4d0b4, 0xe2d2b8, 0xb9c6cb };
+    Mat wall = M(L_STUCCO, walls[style & 3]);
+    Mat roof = M(L_SHINGLE, (style & 1) ? 0x7a4a3a : 0x4d5b60);
+    Mat win = mf(M(L_WIN_STUCCO, 0xffffff), F_WIN, next_seed());
+    float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    solid(x0, 0, z0, x1, h, z1, wall, roof);
+    country_gable(x0 - 0.5f, x1 + 0.5f, z0 - 0.5f, z1 + 0.5f, h, w * 0.30f, roof);
+    float ww = w * 0.18f;
+    vfm(GEO_SOLID, 1, x - ww, x + ww, z1 + 0.02f, h * 0.32f, h * 0.65f, win);
+    vfm(GEO_SOLID, 1, x - w * 0.38f, x - w * 0.20f, z1 + 0.02f, h * 0.32f, h * 0.62f, win);
+    vfm(GEO_SOLID, 1, x + w * 0.20f, x + w * 0.38f, z1 + 0.02f, h * 0.32f, h * 0.62f, win);
+    vfm(GEO_SOLID, 3, z + d * 0.15f, z + d * 0.32f, x1 + 0.02f, h * 0.34f, h * 0.63f, win);
+    sbox(x - 0.05f, 0, z1, x + 1.0f, 0.12f, z1 + 2.0f, M(L_CONCRETE, 0xb0aaa0), M(L_CONCRETE, 0xb0aaa0));
+}
+
+static void country_barn(float x, float z, float w, float d, float h)
+{
+    Mat wall = M(L_STUCCO, 0x9a3f32);
+    Mat roof = M(L_SHINGLE, 0x4b4642);
+    float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    solid(x0, 0, z0, x1, h, z1, wall, roof);
+    country_gable(x0 - 0.8f, x1 + 0.8f, z0 - 0.6f, z1 + 0.6f, h, w * 0.26f, roof);
+    vfm(GEO_SOLID, 1, x - 2.4f, x + 2.4f, z1 + 0.02f, 0, h * 0.62f, M(L_DOOR, 0x5a4434));
+    vfm(GEO_SOLID, 1, x - 0.1f, x + 0.1f, z1 + 0.03f, 0, h * 0.62f, M(L_WOOD, 0xe0d8c8));
+}
+
+static void country_silo(float x, float z, float h, float r)
+{
+    Mat side = M(L_METAL, 0xa8adb0), top = M(L_PLAIN, 0x6d7175);
+    cyl(GEO_SOLID, x, 0, z, h, r, 14, side, top);
+    cyl(GEO_SOLID, x, h, z, h + r * 0.6f, r * 1.05f, 14, side, top);
+    add_box(x - r, 0, z - r, x + r, h, z + r);
+}
+
+static void country_tree(float x, float z, float h)
+{
+    Mat bark = M(L_BARK, 0x6b4a32), leaf = M(L_LEAF, 0x4f7a43);
+    tube(GEO_SOLID, V3(x, 0, z), V3(x, h * 0.7f, z), 0.28f, 0.18f, 7, bark, 1, 2);
+    cyl(GEO_SOLID, x, h * 0.45f, z, h, h * 0.28f, 9, leaf, leaf);
+    cyl(GEO_SOLID, x, h * 0.72f, z, h * 1.18f, h * 0.20f, 9, leaf, leaf);
+}
+
+static void country_town(int i, int j, int idx)
+{
+    Rect r = block_rect(i, j);
+    Mat walk = M(L_SIDEWALK, 0xd2c9b8);
+    Mat grass = M(L_GRASS, 0x6f8d54);
+    hq(GEO_GROUND, r.x0, r.z0, r.x1, r.z1, 0.10f, walk);
+    hq(GEO_GROUND, r.x0 + 14, r.z0 + 14, r.x1 - 14, r.z1 - 14, 0.11f, grass);
+    for (int k = 0; k < 8; k++) {
+        float w = rf(10, 16), d = rf(9, 14), h = rf(4.4f, 7.8f);
+        float x = r.x0 + 16 + (k % 4) * ((r.x1 - r.x0 - 32) / 3.0f);
+        float z = (k < 4 ? r.z0 + 15 : r.z1 - 15) + rf(-3, 3);
+        country_house(x, z, w, d, h, idx + k);
+    }
+    if (idx % 2 == 0) country_barn((r.x0 + r.x1) * 0.5f, (r.z0 + r.z1) * 0.5f, 20, 15, 7);
+    else country_silo((r.x0 + r.x1) * 0.5f, (r.z0 + r.z1) * 0.5f, 15, 3.2f);
+    for (int k = 0; k < 5; k++)
+        country_tree(r.x0 + 20 + k * ((r.x1 - r.x0 - 40) / 4.0f), (r.z0 + r.z1) * 0.5f + rf(-12, 12), rf(6, 10));
+    add_lamp(V3(r.x0 + 8, 5.6f, r.z0 + 8));
+    add_lamp(V3(r.x1 - 8, 5.6f, r.z1 - 8));
+}
+
+static void country_farm(int i, int j, int idx)
+{
+    Rect r = block_rect(i, j);
+    Mat soil = M(L_SAND, 0x9b7d58), row = M(L_GRAVEL, 0x745e44);
+    Mat post = M(L_WOOD, 0xc9bda7), rail = M(L_WOOD, 0xb8aa94);
+    float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
+    bool pasture = hf(i, j, 17) < 0.42f;
+    if (!pasture) {
+        hq(GEO_GROUND, r.x0 + 8, r.z0 + 8, r.x1 - 8, r.z1 - 8, -0.012f, soil);
+        for (float z = r.z0 + 14; z < r.z1 - 10; z += 5.5f)
+            hq(GEO_GROUND, r.x0 + 12, z, r.x1 - 12, z + 1.1f, -0.010f, row);
+        if (n_country_fields < 96)
+            country_field_list[n_country_fields++] = (CountryField){ r.x0 + 12, r.z0 + 14, r.x1 - 12, r.z1 - 12 };
+    }
+    country_fence(r, post, rail);
+    if (idx % 3 == 0) {
+        country_barn(r.x0 + 20, r.z0 + 20, 22, 16, 8);
+        country_silo(r.x0 + 44, r.z0 + 20, 14, 3.4f);
+    } else if (idx % 3 == 1) {
+        country_house(cx, cz, 14, 12, 6, idx);
+        for (int k = 0; k < 6; k++) country_tree(r.x1 - 16 - k * 9, r.z0 + 18 + rf(-8, 8), rf(5, 9));
+    } else {
+        for (int k = 0; k < 8; k++)
+            cyl(GEO_SOLID, r.x0 + 18 + k * 8, 0, r.z1 - 18, 1.3f, 0.9f, 9, M(L_WOOD, 0xc2a26a), M(L_WOOD, 0xd6bb85));
+    }
+}
+
+static void build_country(void)
+{
+    n_country_fields = 0;
+    ngx = ngz = 9;
+    for (int i = 0; i < 9; i++) {
+        gx[i] = country_rx[i]; gz[i] = country_rz[i];
+        rhx[i] = rhz[i] = 6.5f;
+        avx[i] = avz[i] = false;
+    }
+    country_ground();
+    country_roads();
+    int town = 0;
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 8; j++) {
+            if (country_town_cell(i, j)) country_town(i, j, town++);
+            else country_farm(i, j, i * 8 + j);
+        }
+    build_lanes();
+    build_walk();
+    for (int i = 0; i < nlanes; i++) { lanes[i].light = -1; lanes[i].stop = 0; }
+    hospital_pos = V3(gx[2], 0, gz[2] + 9);
+    police_pos = V3(gx[6], 0, gz[6] + 9);
+    fprintf(stderr, "country: %d fields, %d lanes, %d walk nodes, limits +/-%.0f m\n",
+            n_country_fields, nlanes, nwalk, COUNTRY_HALF);
+}
+
+int country_fields(CountryField *out, int max)
+{
+    int n = n_country_fields < max ? n_country_fields : max;
+    if (out && n > 0) memcpy(out, country_field_list, (size_t)n * sizeof *out);
+    return n;
+}
+
+
+// ---------------------------------------------------------------- offline OSM city
+
+static OsmCity osm_city;
+static OsmLane *osm_lanes;
+static uint32_t n_osm_lanes;
+
+Vector4 world_limits(void)
+{
+    if (country_active) return (Vector4){ -COUNTRY_HALF, -COUNTRY_HALF, COUNTRY_HALF, COUNTRY_HALF };
+    if (!real_city_active) return (Vector4){ -WORLD_HALF, -WORLD_HALF, WORLD_HALF, WORLD_HALF };
+    return (Vector4){ (osm_city.west - osm_city.center_lon) * osm_city.lon_to_m - 12,
+                      (osm_city.south - osm_city.center_lat) * osm_city.lat_to_m - 12,
+                      (osm_city.east - osm_city.center_lon) * osm_city.lon_to_m + 12,
+                      (osm_city.north - osm_city.center_lat) * osm_city.lat_to_m + 12 };
+}
+
+Vector3 world_safe_spawn(Vector3 near)
+{
+    if (country_active || !real_city_active) return near;
+    Vector4 bounds = world_limits();
+    float best = 1e30f;
+    Vector3 result = near;
+    for (int i = 0; i < nlanes; i++) {
+        if (lanes[i].len < 6) continue;
+        Vector3 p = Vector3Lerp(lanes[i].a, lanes[i].b, 0.5f);
+        if (p.x < bounds.x + 8 || p.x > bounds.z - 8 || p.z < bounds.y + 8 || p.z > bounds.w - 8) continue;
+        float d = Vector3DistanceSqr(p, near);
+        if (d >= best || world_push(&p, 0.4f, 1.8f)) continue;
+        result = p; best = d;
+    }
+    return result;
+}
+
+const char *world_city_label(void)
+{
+    if (country_active) return "The Countryside";
+    if (real_city_name && real_city_name[0]) return real_city_name;
+    if (osm_city.south >= 40.70 && osm_city.north <= 40.73 &&
+        osm_city.west >= -74.03 && osm_city.east <= -73.99) return "Lower Manhattan";
+    return "Offline district";
+}
+
+const char *world_street_label(Vector3 p)
+{
+    static Vector3 last;
+    static float checked = -1;
+    static const char *name;
+    if (country_active) return "Country road";
+    if (checked < 0 || game_s - checked > 0.5f || Vector3DistanceSqr(last, p) > 9) {
+        name = osm_city_street_name(&osm_city, p.x, p.z, 45);
+        last = p;
+        checked = game_s;
+    }
+    return name ? name : "Unmarked road";
+}
+
+static void osm_tri(Buf *b, Vector3 c, Vector3 a, Vector3 d, Mat m)
+{
+    float s = 1.0f / layer_size[m.layer];
+    Vector3 up = V3(0, 1, 0);
+    uint32_t vc = vert(b, c, up, c.x * s, c.z * s, m);
+    uint32_t va = vert(b, a, up, a.x * s, a.z * s, m);
+    uint32_t vd = vert(b, d, up, d.x * s, d.z * s, m);
+    if (Vector3CrossProduct(Vector3Subtract(a, c), Vector3Subtract(d, c)).y < 0)
+        tri(b, vc, vd, va);
+    else
+        tri(b, vc, va, vd);
+}
+
+static void build_osm_ground_and_roads(void)
+{
+    Mat ground = M(L_SIDEWALK, 0xd0c9b9);
+    Mat road = M(L_ASPHALT, 0xffffff);
+    Mat line = mf(M(L_DASH, 0xf0d27c), 0, 1);
+    Vector4 bounds = world_limits();
+    hq(GEO_GROUND, bounds.x - 8, bounds.y - 8, bounds.z + 8, bounds.w + 8, 0, ground);
+    /* Mark the actual loaded edge so its movement limit is visible. */
+    Mat border = mf(M(L_YELLOW, 0xffd271), F_SELF, 0.6f);
+    for (float x = bounds.x; x < bounds.z; x += 8) {
+        hq(GEO_GROUND, x, bounds.y, fminf(x + 4, bounds.z), bounds.y + 0.5f, 0.04f, border);
+        hq(GEO_GROUND, x, bounds.w - 0.5f, fminf(x + 4, bounds.z), bounds.w, 0.04f, border);
+    }
+    for (float z = bounds.y; z < bounds.w; z += 8) {
+        hq(GEO_GROUND, bounds.x, z, bounds.x + 0.5f, fminf(z + 4, bounds.w), 0.04f, border);
+        hq(GEO_GROUND, bounds.z - 0.5f, z, bounds.z, fminf(z + 4, bounds.w), 0.04f, border);
+    }
+
+    for (uint32_t i = 0; i < osm_city.road_count; i++) {
+        const OsmRoad *r = &osm_city.roads[i];
+        for (uint16_t j = 0; j + 1 < r->count; j++) {
+            OsmPoint a = r->points[j], b = r->points[j + 1];
+            float dx = b.x - a.x, dz = b.z - a.z;
+            float len = sqrtf(dx * dx + dz * dz);
+            if (len < 0.5f) continue;
+            float px = dz / len, pz = -dx / len;
+            float hw = fmaxf(1.5f, r->width * 0.5f);
+            Mat edge = M(L_CURB, 0xd6d0c2);
+            for (int side = -1; side <= 1; side += 2) {
+                Vector3 curb = V3(a.x + px * hw * side, 0.026f, a.z + pz * hw * side);
+                quadv(GEO_GROUND, curb, V3(dx, 0, dz), V3(px * 0.22f * side, 0, pz * 0.22f * side),
+                      0, 0, len / 2, 1, edge);
+            }
+            Vector3 o = V3(a.x - px * hw, 0.012f, a.z - pz * hw);
+            quadv(GEO_GROUND, o, V3(dx, 0, dz), V3(px * hw * 2, 0, pz * hw * 2),
+                  0, 0, len, r->width, road);
+            if (r->width >= 5.0f) {
+                Vector3 lo = V3(a.x, 0.021f, a.z);
+                quadv(GEO_GROUND, lo, V3(dx, 0, dz), V3(px * 0.16f, 0, pz * 0.16f),
+                      0, 0, len, 1, line);
+            }
+            disc(GEO_GROUND, V3(b.x, 0.014f, b.z), V3(0, 1, 0), hw, 10, road);
+            /* World-space spacing avoids a lamp at every short OSM segment. */
+            if (r->width >= 5 && len >= 16) {
+                int count = (int)ceilf(len / 38);
+                for (int k = 0; k < count; k++) {
+                    float t = (k + 0.5f) / count;
+                    float lx = a.x + dx * t + px * (hw + 1.1f);
+                    float lz = a.z + dz * t + pz * (hw + 1.1f);
+                    bool nearby = false;
+                    for (int l = 0; l < nlamp; l++)
+                        if (hypotf(lamp_pos[l].x - lx, lamp_pos[l].z - lz) < 24) { nearby = true; break; }
+                    if (!nearby) street_lamp(lx, lz, fabsf(px) > 0.5f ? (px > 0 ? -1 : 1) : 0,
+                                           fabsf(pz) > 0.5f ? (pz > 0 ? -1 : 1) : 0);
+                }
+            }
+        }
+    }
+}
+
+static void build_osm_buildings(void)
+{
+    static const uint32_t masonry[] = { 0xe2c6ac, 0xcda78e, 0xbca99b, 0xe0d7c4, 0xb8c3c4, 0xc8b29c };
+    for (uint32_t i = 0; i < osm_city.building_count; i++) {
+        const OsmBuilding *b = &osm_city.buildings[i];
+        if (b->count < 3 || b->height < 2.0f) continue;
+        float cx = 0, cz = 0;
+        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (uint16_t k = 0; k < b->count; k++) {
+            cx += b->points[k].x; cz += b->points[k].z;
+            x0 = fminf(x0, b->points[k].x); x1 = fmaxf(x1, b->points[k].x);
+            z0 = fminf(z0, b->points[k].z); z1 = fmaxf(z1, b->points[k].z);
+        }
+        cx /= b->count; cz /= b->count;
+        float y1 = SWY + b->height;
+        uint32_t hash = hh((int)floorf(cx), (int)floorf(cz), 73);
+        bool tower = b->height > 55;
+        int layer = tower ? L_WIN_GLASS : (hash & 1) ? L_WIN_BRICK : L_WIN_CONC;
+        Mat face = mf(M(layer, tower ? 0xc2d4dc : masonry[hash % 6]), F_WIN, (float)(hash % 8192));
+        Mat base = M(L_CONCRETE, tower ? 0xb4bfc1 : 0xb7aa98);
+        Mat roof = M(L_CONCRETE, tower ? 0x7a929c : 0x90877c);
+        float rx = cx, rz = cz, tx = 0, tz = 1, rw = 0;
+        bool near_road = osm_city_nearest_road(&osm_city, cx, cz, 90, &rx, &rz, &tx, &tz, &rw);
+        Buf *bf = buf_at(GEO_SOLID, cx, cz);
+
+        for (uint16_t k = 0; k < b->count; k++) {
+            OsmPoint p = b->points[k], q = b->points[(k + 1) % b->count];
+            float dx = q.x - p.x, dz = q.z - p.z;
+            float len = sqrtf(dx * dx + dz * dz);
+            if (len < 0.2f) continue;
+            float nx = -dz / len, nz = dx / len;
+            if (nx * ((p.x + q.x) * 0.5f - cx) + nz * ((p.z + q.z) * 0.5f - cz) < 0) {
+                OsmPoint t = p; p = q; q = t;
+                dx = q.x - p.x; dz = q.z - p.z;
+            }
+            nx = -dz / len; nz = dx / len;
+            float plinth = fminf(4.2f, b->height * 0.3f);
+            bool street = near_road && nx * (rx - cx) + nz * (rz - cz) > 0 && len > 5;
+            Mat lower = street ? mf(M(L_STOREFRONT, 0xe6dbca), F_WIN, (float)(hash % 8192)) : base;
+            quadv(GEO_SOLID, V3(p.x, SWY, p.z), V3(dx, 0, dz), V3(0, plinth, 0),
+                  0, 0, fmaxf(1, roundf(len / 3.6f)) / 2, 1, lower);
+            float upper = b->height - plinth;
+            quadv(GEO_SOLID, V3(p.x, SWY + plinth, p.z), V3(dx, 0, dz), V3(0, upper, 0),
+                  0, 0, fmaxf(1, roundf(len / cell_w(layer))) / layer_cells[layer].x,
+                  fmaxf(1, roundf(upper / cell_h(layer))) / layer_cells[layer].y, face);
+            /* A narrow cornice separates the roof silhouette from the facade. */
+            quadv(GEO_SOLID, V3(p.x + nx * 0.06f, y1 - 0.3f, p.z + nz * 0.06f),
+                  V3(dx, 0, dz), V3(0, 0.3f, 0), 0, 0, len / 3, 1, base);
+            if (street && plinth > 2.5f && (hash % 3 == 0)) {
+                int idx = 4 + hash % 28;
+                float width = fminf(7.2f, len - 1), u = (len - width) / (2 * len);
+                Vector3 origin = V3(p.x + dx * u + nx * 0.08f, SWY + plinth - 0.8f,
+                                     p.z + dz * u + nz * 0.08f);
+                quadv(GEO_SOLID, origin, V3(dx * width / len, 0, dz * width / len), V3(0, 0.65f, 0),
+                      0, (idx % 8 + 1) / 8.0f - 0.008f, 1, (idx % 8) / 8.0f + 0.008f,
+                      mf(M(L_SIGN0 + idx / 8, 0xffffff), F_SELF, 2.2f));
+            }
+            osm_tri(bf, V3(cx, y1, cz), V3(p.x, y1, p.z), V3(q.x, y1, q.z), roof);
+        }
+        /* Scanline strips follow rotated footprints without blocking diagonal streets. */
+        for (float z = z0; z < z1; z += 1.0f) {
+            float scan = fminf(z + 0.5f, (z + z1) * 0.5f);
+            float cross[96];
+            int n = 0;
+            for (uint16_t k = 0; k < b->count; k++) {
+                OsmPoint p = b->points[k], q = b->points[(k + 1) % b->count];
+                if ((p.z > scan) == (q.z > scan)) continue;
+                float x = p.x + (scan - p.z) * (q.x - p.x) / (q.z - p.z);
+                if (n >= 96) break;
+                int at = n++;
+                while (at > 0 && cross[at - 1] > x) { cross[at] = cross[at - 1]; at--; }
+                cross[at] = x;
+            }
+            for (int k = 0; k + 1 < n; k += 2)
+                add_box(cross[k], 0, z, cross[k + 1], y1, fminf(z + 1, z1));
+        }
+    }
+}
+
+static OsmJunction *osm_junctions;
+static uint32_t n_osm_junctions;
+
+/* Up axis x outward normal: the horizontal tangent of a face whose normal is n. */
+static Vector3 face_tangent(Vector3 n) { return V3(n.z, 0, -n.x); }
+
+/* Box with horizontal forward axis f (unit), half extents hf (along f), hs, hy. */
+static void obox(Vector3 c, Vector3 f, float hf, float hs, float hy, Mat side, Mat top)
+{
+    Vector3 s = face_tangent(f), up = V3(0, hy * 2, 0);
+    struct { Vector3 n; float hn, ht; } faces[4] = { { f, hf, hs }, { Vector3Negate(f), hf, hs },
+                                                    { s, hs, hf }, { Vector3Negate(s), hs, hf } };
+    for (int k = 0; k < 4; k++) {
+        Vector3 t = face_tangent(faces[k].n);
+        Vector3 o = Vector3Add(c, Vector3Add(Vector3Scale(faces[k].n, faces[k].hn), Vector3Scale(t, -faces[k].ht)));
+        o.y -= hy;
+        quadv(GEO_SOLID, o, Vector3Scale(t, faces[k].ht * 2), up, 0, 0, 1, 1, side);
+    }
+    Vector3 o = Vector3Add(c, Vector3Add(Vector3Scale(s, -hs), Vector3Scale(f, hf)));
+    o.y += hy;
+    quadv(GEO_SOLID, o, Vector3Scale(s, hs * 2), Vector3Scale(f, -hf * 2), 0, 0, 1, 1, top);
+}
+
+/* A three-lamp head whose lenses face n (unit, horizontal). */
+static void signal_head_n(Vector3 p, Vector3 n, int group)
+{
+    obox(p, n, 0.18f, 0.2f, 0.55f, M_BLACK, M_BLACK);
+    Vector3 t = face_tangent(n);
+    for (int k = 0; k < 3; k++) {
+        float y = p.y + 0.34f - k * 0.34f;
+        Mat lm = mf(M(L_PLAIN, 0xffffff), F_SIGNAL, (float)(group * 4 + k));
+        Vector3 o = Vector3Add(V3(p.x, y - 0.13f, p.z), Vector3Add(Vector3Scale(n, 0.19f), Vector3Scale(t, -0.13f)));
+        quadv(GEO_SOLID, o, Vector3Scale(t, 0.26f), V3(0, 0.26f, 0), 0, 0, 1, 1, lm);
+        /* visor */
+        Vector3 vo = Vector3Add(V3(p.x, y + 0.15f, p.z), Vector3Add(Vector3Scale(n, 0.19f), Vector3Scale(t, -0.15f)));
+        quadv(GEO_SOLID, vo, Vector3Scale(t, 0.3f), Vector3Scale(n, 0.16f), 0, 0, 1, 1, M_BLACK);
+    }
+}
+
+/* Does traffic on this approach drive toward the junction? */
+static bool approach_inbound(const OsmJunction *j, const OsmApproach *ap)
+{
+    const OsmRoad *r = &osm_city.roads[ap->road];
+    if (!r->oneway) return true;
+    float best = 1e30f, tx = 0, tz = 0;
+    for (uint16_t k = 0; k + 1 < r->count; k++) {
+        float mx = (r->points[k].x + r->points[k + 1].x) * 0.5f, mz = (r->points[k].z + r->points[k + 1].z) * 0.5f;
+        float ox = mx - j->x, oz = mz - j->z;
+        if (ox * ap->dx + oz * ap->dz < 0) continue;  /* only the arm on this approach's side */
+        float d = ox * ox + oz * oz;
+        if (d < best) { best = d; tx = r->points[k + 1].x - r->points[k].x; tz = r->points[k + 1].z - r->points[k].z; }
+    }
+    float into = -(tx * ap->dx + tz * ap->dz) * (float)r->oneway;
+    return into > 0;
+}
+
+/* Clear of every carriageway by at least `margin`. */
+static bool off_road(float x, float z, float margin)
+{
+    float px, pz, tx, tz, w;
+    if (!osm_city_nearest_road(&osm_city, x, z, 30, &px, &pz, &tx, &tz, &w)) return true;
+    return hypotf(px - x, pz - z) > fmaxf(1.5f, w * 0.5f) + margin;
+}
+
+static void build_osm_signals(void)
+{
+    int max_signal = -1;
+    for (uint32_t i = 0; i < n_osm_junctions; i++) {
+        const OsmJunction *j = &osm_junctions[i];
+        if (j->signal < 0) continue;
+        if (j->signal > max_signal) max_signal = j->signal;
+        sig_off[j->signal] = (float)(hh((int)floorf(j->x), (int)floorf(j->z), 91) % 33);
+        for (int a = 0; a < j->napproach; a++) {
+            const OsmApproach *ap = &j->approach[a];
+            if (!approach_inbound(j, ap)) continue;
+            Vector3 u = V3(ap->dx, 0, ap->dz), d = Vector3Negate(u), r = V3(-d.z, 0, d.x);
+            int group = j->signal * 2 + osm_junction_axis(j, d.x, d.z);
+            float wide = osm_city.roads[ap->road].width > 9.0f ? 1.75f : 0.0f;
+            Vector3 base = Vector3Add(V3(j->x, 0, j->z), Vector3Scale(u, ap->stop + 0.8f));
+            Vector3 P = Vector3Add(base, Vector3Scale(r, ap->half_width + 1.2f));
+            if (!off_road(P.x, P.z, 0.4f)) P = Vector3Add(base, Vector3Scale(r, ap->half_width + 2.2f));
+            float top = SWY + 6.4f;
+            tube(GEO_SOLID, V3(P.x, SWY, P.z), V3(P.x, top, P.z), 0.13f, 0.09f, 8, M_STEEL, 1, 3);
+            add_box(P.x - 0.18f, 0, P.z - 0.18f, P.x + 0.18f, 2, P.z + 0.18f);
+            Vector3 lane = Vector3Add(base, Vector3Scale(r, 1.75f + wide));
+            Vector3 tip = Vector3Add(base, Vector3Scale(r, fmaxf(0.6f, 1.75f + wide - 1.2f)));
+            tube(GEO_SOLID, V3(P.x, top - 0.1f, P.z), V3(tip.x, top, tip.z), 0.08f, 0.05f, 6, M_STEEL, 1, 2);
+            signal_head_n(V3(lane.x, top - 0.75f, lane.z), u, group);
+            tube(GEO_SOLID, V3(lane.x, top - 0.1f, lane.z), V3(lane.x, top - 0.2f, lane.z), 0.04f, 0.04f, 5, M_STEEL, 1, 1);
+            /* A second head on the pole at eye height, as most corners have. */
+            Vector3 low = Vector3Add(P, Vector3Scale(r, -0.32f));
+            signal_head_n(V3(low.x, SWY + 3.1f, low.z), u, group);
+        }
+    }
+    osm_sig_groups = (max_signal + 1) * 2;
+}
+
+/* ---- street-name signs: green boards naming the cross streets at a corner */
+
+#define STREET_ROWS 16
+#define STREET_ROW_H (TS / STREET_ROWS)
+#define MAX_STREET_NAMES ((L_STREET15 - L_STREET0 + 1) * STREET_ROWS)
+
+static char street_names[MAX_STREET_NAMES][24];
+static int n_street_names;
+
+static void street_short(const char *in, char *out, size_t cap)
+{
+    static const char *const abbrev[][2] = {
+        { "STREET", "ST" }, { "AVENUE", "AVE" }, { "BOULEVARD", "BLVD" }, { "ROAD", "RD" }, { "DRIVE", "DR" },
+        { "LANE", "LN" }, { "PLACE", "PL" }, { "SQUARE", "SQ" }, { "COURT", "CT" }, { "TERRACE", "TER" },
+        { "PARKWAY", "PKWY" }, { "HIGHWAY", "HWY" }, { "NORTH", "N" }, { "SOUTH", "S" }, { "EAST", "E" }, { "WEST", "W" },
+    };
+    char word[64], buf[128] = "";
+    size_t bl = 0;
+    for (const char *p = in; *p;) {
+        while (*p == ' ') p++;
+        size_t wl = 0;
+        while (*p && *p != ' ' && wl + 1 < sizeof word) word[wl++] = (char)toupper((unsigned char)*p++);
+        while (*p && *p != ' ') p++;
+        word[wl] = 0;
+        if (!wl) break;
+        const char *w = word;
+        for (size_t k = 0; k < sizeof abbrev / sizeof abbrev[0]; k++) if (!strcmp(word, abbrev[k][0])) w = abbrev[k][1];
+        bl += (size_t)snprintf(buf + bl, sizeof buf - bl, bl ? " %s" : "%s", w);
+        if (bl >= sizeof buf - 1) break;
+    }
+    if (strlen(buf) > 16) { buf[15] = 0; size_t l = strlen(buf); while (l && strchr(" .,-", buf[l - 1])) buf[--l] = 0; strcat(buf, "."); }
+    snprintf(out, cap, "%s", buf);
+}
+
+static int street_name_id(const char *name)
+{
+    char s[24];
+    street_short(name, s, sizeof s);
+    if (!s[0]) return -1;
+    for (int i = 0; i < n_street_names; i++) if (!strcmp(street_names[i], s)) return i;
+    if (n_street_names >= MAX_STREET_NAMES) return -1;
+    snprintf(street_names[n_street_names], sizeof street_names[0], "%s", s);
+    return n_street_names++;
+}
+
+static float street_board_len(int id) { return fminf(3.2f, fmaxf(1.1f, 0.19f * (float)strlen(street_names[id]) + 0.5f)); }
+
+/* A double-sided board centred at c, running along unit a. */
+static void street_board(Vector3 c, Vector3 a, int id)
+{
+    float len = street_board_len(id), h = 0.3f;
+    int layer = L_STREET0 + id / STREET_ROWS, row = id % STREET_ROWS;
+    float v_top = (row * STREET_ROW_H + 1) / (float)TS, v_bot = ((row + 1) * STREET_ROW_H - 1) / (float)TS;
+    float tw = (float)MeasureText(street_names[id], 10) * 2.6f + 40.0f;
+    float u0 = 0.5f - fminf(0.5f, tw / (2.0f * TS)), u1 = 1.0f - u0;
+    Mat m = mf(M(layer, 0xffffff), F_SELF, 0.35f);
+    Vector3 n = V3(-a.z, 0, a.x);  /* face_tangent(n) == a */
+    for (int side = 0; side < 2; side++) {
+        Vector3 nn = side ? Vector3Negate(n) : n, t = face_tangent(nn);
+        Vector3 o = Vector3Add(c, Vector3Add(Vector3Scale(nn, 0.015f), Vector3Scale(t, -len * 0.5f)));
+        o.y -= h * 0.5f;
+        quadv(GEO_SOLID, o, Vector3Scale(t, len), V3(0, h, 0), u0, v_bot, u1, v_top, m);
+    }
+    obox(V3(c.x, c.y, c.z), a, len * 0.5f + 0.01f, 0.012f, h * 0.5f + 0.01f, M(L_PLAIN, 0x15603a), M(L_PLAIN, 0x15603a));
+}
+
+static void paint_street_sheets(uint8_t *data)
+{
+    int layers = (n_street_names + STREET_ROWS - 1) / STREET_ROWS;
+    for (int l = 0; l < layers; l++) {
+        uint8_t *sheet = data + (size_t)(L_STREET0 + l) * TS * TS * 4;
+        for (size_t p = 0; p < (size_t)TS * TS; p++) { sheet[p * 4] = 0x14; sheet[p * 4 + 1] = 0x5e; sheet[p * 4 + 2] = 0x38; sheet[p * 4 + 3] = 255; }
+        for (int row = 0; row < STREET_ROWS; row++) {
+            int id = l * STREET_ROWS + row;
+            if (id >= n_street_names) break;
+            const char *t = street_names[id];
+            int tw = MeasureText(t, 10);
+            Image im = GenImageColor(tw + 4, 12, BLANK);
+            ImageDrawText(&im, t, 2, 1, 10, WHITE);
+            Color *src = LoadImageColors(im);
+            float sc = 2.6f, ox = (TS - tw * sc) * 0.5f, oy = (STREET_ROW_H - 10 * sc) * 0.5f;
+            float bx0 = ox - 18, bx1 = TS - ox + 18;
+            for (int y = 0; y < STREET_ROW_H; y++)
+                for (int x = 0; x < TS; x++) {
+                    float sx = (x - ox) / sc + 1.5f - 0.5f, sy = (y - oy) / sc + 1.0f - 0.5f;
+                    int x0 = (int)floorf(sx), y0 = (int)floorf(sy);
+                    float fx = sx - x0, fy = sy - y0, a = 0;
+                    for (int k = 0; k < 4; k++) {
+                        int xx = x0 + (k & 1), yy = y0 + (k >> 1);
+                        float w = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy);
+                        if (xx >= 0 && yy >= 0 && xx < im.width && yy < im.height) a += w * (src[yy * im.width + xx].a / 255.0f);
+                    }
+                    a = sm(0.3f, 0.6f, a);
+                    bool border = (y >= 2 && y <= 3) || (y >= STREET_ROW_H - 4 && y <= STREET_ROW_H - 3) ||
+                                  (fabsf(x - bx0) < 1.0f || fabsf(x - bx1) < 1.0f);
+                    if (border && x >= bx0 - 1 && x <= bx1 + 1) a = 1;
+                    uint8_t *q = sheet + ((size_t)(row * STREET_ROW_H + y) * TS + x) * 4;
+                    q[0] = (uint8_t)mixf(0x14, 0xf4, a); q[1] = (uint8_t)mixf(0x5e, 0xf4, a); q[2] = (uint8_t)mixf(0x38, 0xee, a);
+                }
+            UnloadImageColors(src);
+            UnloadImage(im);
+        }
+    }
+}
+
+typedef struct { float d; uint32_t i; } JDist;
+static int cmp_jdist(const void *a, const void *b) { float x = ((const JDist *)a)->d, y = ((const JDist *)b)->d; return (x > y) - (x < y); }
+
+static void sign_post(Vector3 corner, const OsmApproach *a, int ida, const OsmApproach *b, int idb)
+{
+    tube(GEO_SOLID, V3(corner.x, SWY, corner.z), V3(corner.x, SWY + 4.0f, corner.z), 0.055f, 0.05f, 6, M_STEEL, 1, 2);
+    add_box(corner.x - 0.08f, 0, corner.z - 0.08f, corner.x + 0.08f, 2, corner.z + 0.08f);
+    /* Crossed boards on the post, each parallel to the street it names. */
+    street_board(V3(corner.x, SWY + 3.55f, corner.z), V3(a->dx, 0, a->dz), ida);
+    street_board(V3(corner.x, SWY + 3.88f, corner.z), V3(b->dx, 0, b->dz), idb);
+}
+
+typedef struct { Vector3 corner; OsmApproach a, b; int ida, idb; } SignPlan;
+static SignPlan *sign_plans;
+static int n_sign_plans;
+
+/* Runs before the texture upload: chooses corners and registers the names to paint. */
+static void plan_street_signs(void)
+{
+    n_street_names = 0;
+    n_sign_plans = 0;
+    free(sign_plans);
+    sign_plans = calloc((size_t)n_osm_junctions * 2 + 1, sizeof *sign_plans);
+    JDist *order = malloc((n_osm_junctions ? n_osm_junctions : 1) * sizeof *order);
+    if (!order || !sign_plans) { free(order); return; }
+    for (uint32_t i = 0; i < n_osm_junctions; i++) order[i] = (JDist){ hypotf(osm_junctions[i].x, osm_junctions[i].z), i };
+    qsort(order, n_osm_junctions, sizeof *order, cmp_jdist);
+    for (uint32_t o = 0; o < n_osm_junctions; o++) {
+        const OsmJunction *j = &osm_junctions[order[o].i];
+        if (j->napproach < 3) continue;
+        /* A: the widest named approach. B: the most perpendicular approach with another name. */
+        const OsmApproach *A = NULL, *B = NULL;
+        for (int k = 0; k < j->napproach; k++) {
+            const OsmApproach *ap = &j->approach[k];
+            if (osm_city.roads[ap->road].name[0] && (!A || ap->half_width > A->half_width)) A = ap;
+        }
+        if (!A) continue;
+        float bd = 0.75f;
+        for (int k = 0; k < j->napproach; k++) {
+            const OsmApproach *ap = &j->approach[k];
+            if (!osm_city.roads[ap->road].name[0] || !strcmp(osm_city.roads[ap->road].name, osm_city.roads[A->road].name)) continue;
+            float d = fabsf(ap->dx * A->dx + ap->dz * A->dz);
+            if (d < bd) { bd = d; B = ap; }
+        }
+        if (!B) continue;
+        int ida = street_name_id(osm_city.roads[A->road].name), idb = street_name_id(osm_city.roads[B->road].name);
+        if (ida < 0 || idb < 0 || ida == idb) continue;
+        /* Opposite arms, for the diagonal corner. */
+        const OsmApproach *A2 = NULL, *B2 = NULL;
+        for (int k = 0; k < j->napproach; k++) {
+            const OsmApproach *ap = &j->approach[k];
+            if (ap->dx * A->dx + ap->dz * A->dz < -0.8f) A2 = ap;
+            if (ap->dx * B->dx + ap->dz * B->dz < -0.8f) B2 = ap;
+        }
+        const OsmApproach *pairs[2][2] = { { A, B }, { A2, B2 } };
+        for (int p = 0; p < 2; p++) {
+            const OsmApproach *a = pairs[p][0], *b = pairs[p][1];
+            if (!a || !b) continue;
+            Vector3 corner = Vector3Add(V3(j->x, 0, j->z),
+                                        Vector3Add(Vector3Scale(V3(a->dx, 0, a->dz), b->half_width + 1.1f),
+                                                   Vector3Scale(V3(b->dx, 0, b->dz), a->half_width + 1.1f)));
+            if (!off_road(corner.x, corner.z, 0.5f)) continue;
+            sign_plans[n_sign_plans++] = (SignPlan){ corner, *a, *b, ida, idb };
+        }
+    }
+    free(order);
+}
+
+static void build_osm_street_signs(void)
+{
+    for (int i = 0; i < n_sign_plans; i++) {
+        const SignPlan *p = &sign_plans[i];
+        sign_post(p->corner, &p->a, p->ida, &p->b, p->idb);
+    }
+    fprintf(stderr, "osm city: %u junctions, %d signal groups, %d street-sign posts, %d names\n",
+            n_osm_junctions, osm_sig_groups, n_sign_plans, n_street_names);
+}
+
+static void build_osm_lanes(void)
+{
+    clanes = (int)n_osm_lanes;
+    lanes = calloc((size_t)clanes, sizeof *lanes);
+    if (!lanes) {
+        fprintf(stderr, "osm city: out of memory for %u lanes\n", n_osm_lanes);
+        clanes = 0;
+        nlanes = 0;
+        n_osm_lanes = 0;
+        return;
+    }
+    nlanes = 0;
+    int signalised = 0;
+    for (uint32_t i = 0; i < n_osm_lanes; i++) {
+        const OsmLane *l = &osm_lanes[i];
+        float dx = l->b.x - l->a.x, dz = l->b.z - l->a.z;
+        float len = sqrtf(dx * dx + dz * dz);
+        if (len < 0.001f) continue;
+        float off = 1.75f + (l->width > 9.0f ? 1.75f : 0.0f);
+        float rx = -dz / len * off, rz = dx / len * off;
+        Vector3 a = V3(l->a.x + rx, 0, l->a.z + rz);
+        Vector3 b = V3(l->b.x + rx, 0, l->b.z + rz);
+        int id = new_lane(a, b, l->speed, l->group == OSM_NO_GROUP ? -1 : (int)l->group);
+        lanes[id].stop = l->stop;
+        signalised += l->group != OSM_NO_GROUP;
+    }
+    fprintf(stderr, "osm city: %d lanes, %d end at a signal\n", nlanes, signalised);
+    for (uint32_t i = 0; i < n_osm_lanes && i < (uint32_t)nlanes; i++)
+        for (uint8_t k = 0; k < osm_lanes[i].nnext; k++) {
+            int to = osm_lanes[i].next[k];
+            if (to >= 0 && to < nlanes) link_lane((int)i, to);
+        }
+}
+
+static void build_osm_walk(void)
+{
+    if (!n_osm_lanes) return;
+    int cap = (int)n_osm_lanes * 2;
+    walk = calloc((size_t)cap, sizeof *walk);
+    if (!walk) {
+        fprintf(stderr, "osm city: out of memory for %d walk nodes\n", cap);
+        nwalk_cap = 0;
+        nwalk = 0;
+        return;
+    }
+    nwalk_cap = cap;
+    nwalk = 0;
+    for (uint32_t i = 0; i < n_osm_lanes; i++) {
+        const OsmLane *l = &osm_lanes[i];
+        float dx = l->b.x - l->a.x, dz = l->b.z - l->a.z;
+        float len = sqrtf(dx * dx + dz * dz);
+        if (len < 0.001f) continue;
+        float rx = -dz / len, rz = dx / len;
+        float off = l->width * 0.5f + 1.7f;
+        float mx = (l->a.x + l->b.x) * 0.5f, mz = (l->a.z + l->b.z) * 0.5f;
+        for (int side = -1; side <= 1; side += 2)
+            walk[nwalk++] = (WalkNode){ V3(mx + rx * off * side, SWY, mz + rz * off * side), { -1, -1, -1, -1 }, 0, -1 };
+    }
+    for (uint32_t i = 0; i < n_osm_lanes && i < (uint32_t)nwalk / 2; i++)
+        for (uint8_t k = 0; k < osm_lanes[i].nnext; k++) {
+            int to = osm_lanes[i].next[k];
+            if (to < 0 || to >= (int)n_osm_lanes || to >= (int)nwalk / 2) continue;
+            for (int side = 0; side < 2; side++) {
+                WalkNode *from = &walk[i * 2 + side], *dst = &walk[to * 2 + side];
+                if (from->n < 4) from->nb[from->n++] = to * 2 + side;
+                if (dst->n < 4) dst->nb[dst->n++] = i * 2 + side;
+            }
+        }
+}
+
+static void build_osm_meta(void)
+{
+    static const int kinds[] = { 23, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    int n = osm_city.building_count < (uint32_t)(sizeof kinds / sizeof kinds[0]) ?
+            (int)osm_city.building_count : (int)(sizeof kinds / sizeof kinds[0]);
+    if (!n) return;
+    shops = calloc((size_t)n, sizeof *shops);
+    if (!shops) {
+        fprintf(stderr, "osm city: out of memory for %d shops\n", n);
+        nshops = 0;
+    } else {
+        nshops = n;
+        for (int i = 0; i < n; i++) {
+            const OsmBuilding *b = &osm_city.buildings[(uint32_t)i * 41u % osm_city.building_count];
+            float cx = 0, cz = 0;
+            for (uint16_t k = 0; k < b->count; k++) { cx += b->points[k].x; cz += b->points[k].z; }
+            cx /= b->count; cz /= b->count;
+            float sx = cx, sz = cz, tx = 0, tz = 1, w = 0;
+            osm_city_nearest_road(&osm_city, cx, cz, 120, &sx, &sz, &tx, &tz, &w);
+            shops[i] = (Shop){ V3(sx, SWY, sz), V3(cx, SWY, cz), atan2f(tx, tz), kinds[i], -1e6f };
+        }
+    }
+
+    if (nlanes > 0) {
+        Vector3 a = lanes[0].a, b = lanes[nlanes / 2].a;
+        police_pos = V3(a.x, SWY, a.z);
+        hospital_pos = V3(b.x, SWY, b.z);
+    } else {
+        police_pos = V3(0, SWY, 0);
+        hospital_pos = V3(20, SWY, 20);
+    }
+}
+
+static void build_osm_city(void)
+{
+    M_ASPHALT = M(L_ASPHALT, 0xffffff);
+    M_SIDEWALK = M(L_SIDEWALK, 0xffffff);
+    build_osm_ground_and_roads();
+    build_osm_buildings();
+    build_osm_signals();
+    build_osm_street_signs();
+    build_osm_lanes();
+    build_osm_walk();
+    build_osm_meta();
+}
 
 // ---------------------------------------------------------------- build
 
@@ -3082,19 +3921,57 @@ void world_build(uint32_t seed)
 {
     (void)seed;
     M_STEEL = M(L_METAL, 0x9aa0a6); M_BLACK = M(L_PLAIN, 0x202224); M_DARK = M(L_PLAIN, 0x3a3e42);
+    bool osm_ok = false;
+    bool loaded = !country_active && real_city_path && osm_city_load_file(real_city_path, &osm_city);
+    bool graph = loaded && osm_city_build_graph(&osm_city, &osm_lanes, &n_osm_lanes);
+    if (graph) {
+        if (!osm_city_build_junctions(&osm_city, &osm_junctions, &n_osm_junctions)) {
+            osm_junctions = NULL;
+            n_osm_junctions = 0;
+        }
+        plan_street_signs();
+    }
     texture_build();
-    make_grid();
-    build_terrain();
-    build_water();
-    build_roads();
-    build_sidewalks();
-    for (int i = 0; i < ngx; i++) for (int j = 0; j < ngz; j++) build_signals(i, j);
-    build_blocks();
-    build_outside();
-    build_lanes();
-    build_walk();
+
+    if (country_active) {
+        real_city_active = 0;
+        build_country();
+    } else if (graph) {
+        if (!real_city_time) {
+            long long offset = (long long)round(osm_city.center_lon / 15) * 3600;
+            real_city_time = ((time(NULL) + offset) / 86400) * 86400 - offset;
+        }
+        real_city_active = 1;
+        osm_ok = true;
+        build_osm_city();
+        real_sky_configure(osm_city.center_lat, osm_city.center_lon, real_city_time);
+        fprintf(stderr, "osm city: %s (%u buildings, %u roads, %u signals)\n",
+                real_city_path, osm_city.building_count, osm_city.road_count, osm_city.signal_count);
+    } else {
+        if (real_city_path && !loaded)
+            fprintf(stderr, "osm city: failed to load %s; using procedural world\n", real_city_path);
+        else if (real_city_path)
+            fprintf(stderr, "osm city: no drivable lanes in %s; using procedural world\n", real_city_path);
+        real_city_active = 0;
+        make_grid();
+        build_terrain();
+        build_water();
+        build_roads();
+        build_sidewalks();
+        for (int i = 0; i < ngx; i++) for (int j = 0; j < ngz; j++) build_signals(i, j);
+        build_blocks();
+        build_outside();
+        build_lanes();
+        build_walk();
+    }
+
     grids_build();
+    if (real_city_active) {
+        police_pos = world_safe_spawn(police_pos);
+        hospital_pos = world_safe_spawn(hospital_pos);
+        fprintf(stderr, "city respawn: hospital %.1f %.1f\n", hospital_pos.x, hospital_pos.z);
+    }
     upload();
-    for (int g = 0; g < 256; g++) sig_off[g] = rf(0, 33);
+    if (!osm_ok) for (int g = 0; g < SIG_GROUPS / 2; g++) sig_off[g] = rf(0, 33);
     sig_update();
 }

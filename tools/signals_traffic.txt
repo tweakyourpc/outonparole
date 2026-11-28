@@ -1,0 +1,4 @@
+# Stand beside a signalised Manhattan junction so traffic spawns around it.
+0.1 hours 12
+0.2 teleport 14 196
+180 end

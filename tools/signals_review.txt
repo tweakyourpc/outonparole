@@ -1,0 +1,32 @@
+# Signals and street signs at Manhattan junctions: street-level and overhead views.
+0.1 hours 12
+0.2 timescale 0
+1.0 drone 33.3 4.5 190.1 9.6 2.5 209.1
+1.8 shot reade-street
+1.9 drone 14.4 26 189.8 9.6 0 209.1
+2.7 shot reade-above
+2.8 drone -214.5 4.5 91.4 -238.2 2.5 110.4
+3.6 shot murray-church-street
+3.7 drone -233.4 26 91.1 -238.2 0 110.4
+4.5 shot murray-church-above
+4.6 drone 241.4 4.5 129.5 218.0 2.5 148.8
+5.4 shot duane-lafayette-street
+5.5 drone 222.5 26 129.5 218.0 0 148.8
+6.3 shot duane-lafayette-above
+6.4 drone 68.5 4.5 293.7 48.9 2.5 270.7
+7.2 shot broadway-street
+7.3 drone 68.2 26 274.9 48.9 0 270.7
+8.1 shot broadway-above
+8.2 hours 21.5
+8.3 drone 33.3 4.5 190.1 9.6 2.5 209.1
+9.1 shot reade-night
+9.2 hours 12
+9.3 drone 9.6 3.4 209.1 16.6 3.4 216.1
+10.1 shot reade-corner0
+10.2 drone 9.6 3.4 209.1 16.6 3.4 202.1
+11.0 shot reade-corner1
+11.1 drone 9.6 3.4 209.1 2.6 3.4 216.1
+11.9 shot reade-corner2
+12.0 drone 9.6 3.4 209.1 2.6 3.4 202.1
+12.8 shot reade-corner3
+12.9 end

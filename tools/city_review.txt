@@ -1,0 +1,18 @@
+# Deterministic visual review: street, driving, map, skyline, day and night.
+0.1 hours 12
+1.0 shot day-street
+1.1 tap enter
+2.0 shot day-enter
+2.1 move 0 1
+4.0 shot day-drive
+4.1 move 0 0
+4.2 hours 22
+5.0 shot night-street
+5.1 hold map
+5.5 shot night-map
+5.6 release map
+5.7 drone 140 110 -190 0 28 0
+6.5 shot night-skyline
+6.6 hours 12
+7.0 shot day-skyline
+7.1 end

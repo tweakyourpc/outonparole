@@ -1,0 +1,12 @@
+# Walk from spawn and back, enter the starter car, then drive.
+0.1 shot before
+0.2 move 0 1
+1.0 shot walked
+1.1 move 0 -1
+1.9 move 0 0
+2.3 tap enter
+3.8 shot in-car
+3.9 move 0 1
+6.9 shot drove
+7.0 move 0 0
+7.1 end

@@ -1,0 +1,11 @@
+0.1 shot parked
+0.2 tap enter
+1.8 move 0 1
+3.3 shot straight
+3.4 look 1.2 0
+3.7 look 0 0
+4.6 shot mouse-right
+4.7 look -2.4 0
+5.0 look 0 0
+5.9 shot mouse-left
+6.0 end

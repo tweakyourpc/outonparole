@@ -14,6 +14,54 @@ static float aim_k, car_k, clip_d = 4;
 static Vector3 pivot_s;
 static float car_yaw_s, car_off, car_poff;
 static bool was_car, back_view, started;
+static struct { bool on; Vector3 pos, velocity; float yaw, pitch; } flight;
+
+bool camera_drone_active(void) { return flight.on; }
+
+Vector3 camera_focus(void)
+{
+    if (flight.on) return flight.pos;
+    Ped *p = &peds[PLAYER];
+    return p->car >= 0 && cars[p->car].used ? cars[p->car].pos : p->pos;
+}
+
+void camera_drone_set(bool active)
+{
+    if (active == flight.on) return;
+    flight.on = active;
+    flight.velocity = (Vector3){0};
+    if (active) {
+        flight.pos = Vector3Add(peds[PLAYER].pos, (Vector3){ 0, 85, 0 });
+        flight.yaw = cam_yaw;
+        flight.pitch = -0.45f;
+    } else {
+        cam_yaw = flight.yaw;
+        cam_pitch = -0.12f;
+        started = false;
+    }
+}
+
+static void flight_camera(const Input *in, float dt)
+{
+    flight.yaw -= in->lx;
+    flight.pitch = Clamp(flight.pitch - in->ly, -1.5f, 1.5f);
+    Vector3 forward = { sinf(flight.yaw), 0, cosf(flight.yaw) };
+    Vector3 right = { -cosf(flight.yaw), 0, sinf(flight.yaw) };
+    Vector3 wish = Vector3Add(Vector3Scale(forward, in->my), Vector3Scale(right, in->mx));
+    wish.y = ((in->held & BTN_JUMP) ? 1 : 0) - ((in->held & BTN_CROUCH) ? 1 : 0);
+    if (Vector3Length(wish) > 1) wish = Vector3Normalize(wish);
+    float speed = in->held & BTN_SPRINT ? 100 : 28;
+    flight.velocity = Vector3Lerp(flight.velocity, Vector3Scale(wish, speed), 1 - expf(-7 * dt));
+    flight.pos = Vector3Add(flight.pos, Vector3Scale(flight.velocity, dt));
+    Vector4 b = world_limits();
+    flight.pos.x = Clamp(flight.pos.x, b.x + 2, b.z - 2);
+    flight.pos.z = Clamp(flight.pos.z, b.y + 2, b.w - 2);
+    flight.pos.y = Clamp(flight.pos.y, 2, 900);
+    cam.position = flight.pos;
+    Vector3 look = { sinf(flight.yaw) * cosf(flight.pitch), sinf(flight.pitch), cosf(flight.yaw) * cosf(flight.pitch) };
+    cam.target = Vector3Add(flight.pos, look);
+    cam.up = (Vector3){ 0, 1, 0 }; cam.fovy = 62; cam.projection = CAMERA_PERSPECTIVE;
+}
 
 static float angle_diff(float from, float to)
 {
@@ -85,8 +133,9 @@ static void car_cam(const Input *in, float dt, Vector3 *pos, Vector3 *tgt, float
     float want = hdg + (back_view ? PI : 0);
     car_yaw_s += angle_diff(car_yaw_s, want) * (1 - expf(-(back_view ? 2.4f : 3.4f) * dt));
 
-    if (in->lx != 0 || in->ly != 0) {
-        car_off -= in->lx;
+    float look_x = car_mouse_steering(in) ? 0 : in->lx;   /* mouse X is steering the car */
+    if (look_x != 0 || in->ly != 0) {
+        car_off -= look_x;
         car_poff = Clamp(car_poff - in->ly, -0.6f, 0.9f);
     } else if (look_idle_s > 1.5f) {
         float k = expf(-3 * dt);
@@ -141,6 +190,7 @@ void drone_cmd(const char *cmd, const float *v)
 
 void camera_update(const Input *in, float dt)
 {
+    if (flight.on) { flight_camera(in, dt); return; }
     Ped *p = &peds[PLAYER];
     bool incar = p->used && p->state == PS_IN_CAR && p->car >= 0 && cars[p->car].used;
     if (in->hit & BTN_CAM) dist_mode = (dist_mode + 1) % 3;

@@ -148,7 +148,9 @@ static void heli_spawn(void)
 {
     Vector3 pp = player_pos();
     float a = frand(0, 2 * PI);
-    heli.pos = v3(Clamp(pp.x + 260 * sinf(a), -620, 620), HELI_ALT_M, Clamp(pp.z + 260 * cosf(a), -620, 620));
+    Vector4 bounds = world_limits();
+    heli.pos = v3(Clamp(pp.x + 260 * sinf(a), bounds.x + 20, bounds.z - 20), HELI_ALT_M,
+                  Clamp(pp.z + 260 * cosf(a), bounds.y + 20, bounds.w - 20));
     heli.vel = Vector3Zero();
     heli.yaw = atan2f(pp.x - heli.pos.x, pp.z - heli.pos.z);
     heli.spot = pp;

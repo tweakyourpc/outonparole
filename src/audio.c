@@ -5,7 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
+#include "environment.h"
 #include "cops.h"
+#include "radio.h"
 
 extern const unsigned char sfx_blob[];
 extern const int sfx_blob_len, sfx_rate, sfx_offsets[], sfx_clip_start[];
@@ -466,7 +468,7 @@ static void fire_block(Fire *f, float *m)
 typedef struct { float wait, t, dur, f0, f1, ph, pan, amp; int left; bool on; } Bird;
 
 static struct {
-    float day, day_t, night_t;
+    float day, day_t, night_t, rain, rain_t;
     float lp[4], lvl, t;
     Bird bird;
     float cricket_t[2];
@@ -476,6 +478,7 @@ static void ambience_block(float *dry)
 {
     amb.t += (float)BLK / RATE;
     amb.day += (amb.day_t - amb.day) * 0.003f;
+    amb.rain += (amb.rain_t - amb.rain) * 0.003f;
     float night = 1 - amb.day;
     float swell = 0.7f + 0.3f * sinf(amb.t * 0.21f) * sinf(amb.t * 0.057f + 2);
     float a = lpcoef(140), b = lpcoef(900);
@@ -485,6 +488,7 @@ static void ambience_block(float *dry)
             amb.lp[ch] += a * (n - amb.lp[ch]);
             amb.lp[2 + ch] += b * (n - amb.lp[2 + ch]);
             dry[i * 2 + ch] += (amb.lp[ch] * 1.2f + amb.lp[2 + ch] * 0.12f) * 0.05f * swell;
+            dry[i * 2 + ch] += (n * 0.5f + amb.lp[2 + ch]) * amb.rain * 0.035f;
         }
     }
     // birds: short rising or falling whistles in phrases
@@ -543,6 +547,7 @@ static void make_block(float *dry)
     float wet[BLK] = { 0 }, m[BLK];
     memset(dry, 0, sizeof(float) * BLK * 2);
     ambience_block(dry);
+    radio_mix(dry, BLK);
     voices_block(dry, wet);
     for (int i = 0; i < MAX_CARS; i++) {
         if (!idle(&eng[i].c)) { engine_block(&eng[i], m); put(&eng[i].c, m, dry); }
@@ -746,5 +751,7 @@ void audio_tick(float dt)
     aim_cars();
     float h = day_hours;
     amb.day_t = Clamp((h - 5) / 2, 0, 1) * Clamp((20 - h) / 2, 0, 1);
+    amb.rain_t = env_rain;
+    radio_tick(player_car() >= 0, vclock < radio_until);
     if (!audio_offline && live) pump();
 }

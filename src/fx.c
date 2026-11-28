@@ -1,4 +1,5 @@
 #include "city.h"
+#include "environment.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -547,6 +548,27 @@ static void draw_tracers(void)
     }
 }
 
+static void draw_rain(void)
+{
+    if (env_rain < 0.01f) return;
+    int cx = (int)floorf(cam.position.x / 12), cz = (int)floorf(cam.position.z / 12);
+    Vector3 width = Vector3Scale(r_cam_right, 0.014f);
+    for (int z = cz - 1; z <= cz + 1; z++)
+        for (int x = cx - 1; x <= cx + 1; x++)
+            for (int i = 0; i < 32; i++) {
+                float seed = hash2(x * 37 + i, z * 61 + i * 7);
+                if (hash2(i + x * 11, z * 13) > env_rain) continue;
+                float px = (x + hash2(x * 29 + i, z)) * 12;
+                float pz = (z + hash2(x, z * 31 + i)) * 12;
+                float phase = game_s * 0.8f + seed;
+                phase -= floorf(phase);
+                Vector3 a = { px, ground_y(px, pz) + (1 - phase) * 22, pz };
+                Vector3 b = Vector3Add(a, (Vector3){ 0.16f, 0.9f, 0.05f });
+                quad(Vector3Subtract(a, width), Vector3Subtract(b, width), Vector3Add(b, width),
+                     Vector3Add(a, width), SP_STREAK, (Vector4){ 0.7f, 0.8f, 1.0f, 0.35f });
+            }
+}
+
 void fx_draw(int pass)
 {
     if (pass != PASS_MAIN) return;
@@ -575,6 +597,7 @@ void fx_draw(int pass)
     glDisable(GL_POLYGON_OFFSET_FILL);
 
     draw_parts(false);
+    draw_rain();
     if (nvb) flush(false, tint);
     draw_parts(true);
     draw_tracers();

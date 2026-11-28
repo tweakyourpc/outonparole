@@ -1,5 +1,8 @@
 #include "city.h"
 #include "cops.h"
+#include "real_sky.h"
+#include "environment.h"
+#include "rural.h"
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +16,12 @@ Matrix r_view, r_proj, r_vp;
 Vector3 r_cam_right, r_cam_up;
 Vector3 r_sun_col, r_amb_col, r_fog_col;
 float r_night;
+int render_view;
+const char *render_view_name(void)
+{
+    static const char *names[] = { "NORMAL", "PIXEL", "ASCII", "CYBER" };
+    return names[render_view >= 0 && render_view < VIEW_COUNT ? render_view : 0];
+}
 
 #define SH_SIZE 4096
 #define SH_HALF 80.0f
@@ -24,13 +33,13 @@ float r_night;
 enum { U_VP, U_MODEL, U_TINT, U_BONES, U_PAL, U_LVP, U_LDIR, U_LCOL, U_SUNDIR, U_MOONDIR, U_SUNGLOW, U_SKY,
        U_GND, U_TOP, U_HOR, U_FOG, U_FOGDEN, U_CAM, U_NIGHT, U_TIME, U_SHINFO, U_LIGHTS, U_LIGHTCOL,
        U_NLIGHTS, U_LAMPS, U_NLAMPS, U_CELLS, U_INVVP, U_SRC, U_SRC2, U_TEXEL, U_EXPO, U_BLOOM, U_GRADE,
-       U_COUNT };
+       U_WEATHER, U_VIEWMODE, U_STARS, U_DEPTH, U_COUNT };
 
 static const char *uname[U_COUNT] = {
     "uVP", "uModel", "uTint", "uBones", "uPal", "uLVP", "uLDir", "uLCol", "uSunDir", "uMoonDir", "uSunGlow",
     "uSky", "uGnd", "uTop", "uHor", "uFog", "uFogDen", "uCam", "uNight", "uTime", "uShInfo", "uLights",
     "uLightCol", "uNLights", "uLamps", "uNLamps", "uCells", "uInvVP", "uSrc", "uSrc2", "uTexel", "uExpo",
-    "uBloom", "uGrade",
+    "uBloom", "uGrade", "uWeather", "uViewMode", "uStars", "uDepth",
 };
 
 typedef struct { GLuint id; GLint u[U_COUNT]; unsigned stamp; } Prog;
@@ -120,9 +129,9 @@ static const char *VS_STATIC = GLSL(
     layout(location = 5) in vec2 aLS;
     uniform mat4 uVP;
     out vec3 vPos; out vec2 vUV; out vec3 vN; out vec4 vCol;
-    flat out float vLayer; out float vSeed; flat out int vFlag;
+    flat out float vLayer; out float vSeed; flat out float vWindowSeed; flat out int vFlag;
     void main() {
-        vPos = aPos; vUV = aUV; vN = aN; vCol = aCol; vLayer = aLS.x; vSeed = aLS.y;
+        vPos = aPos; vUV = aUV; vN = aN; vCol = aCol; vLayer = aLS.x; vSeed = aLS.y; vWindowSeed = aLS.y;
         vFlag = int(aCol.a * 255.0 + 0.5);
         gl_Position = uVP * vec4(aPos, 1.0);
         if ((vFlag & 32) != 0) gl_Position.z -= gl_Position.w * 3e-6;
@@ -170,6 +179,8 @@ static const char *FS_EMPTY = GLSL(void main() {});
 static const char *FS_COMMON = GLSL(
     uniform vec3 uLDir, uLCol, uSunDir, uMoonDir, uSunGlow, uSky, uGnd, uTop, uHor, uFog, uCam;
     uniform float uFogDen, uNight, uTime;
+    uniform vec4 uWeather;
+    uniform vec4 uStars[36];
     uniform mat4 uLVP;
     uniform sampler2DShadow uShadow;
     uniform vec4 uShInfo;
@@ -249,7 +260,7 @@ static const char *FS_COMMON = GLSL(
 
 static const char *FS_WORLD = GLSL(
     in vec3 vPos; in vec2 vUV; in vec3 vN; in vec4 vCol;
-    flat in float vLayer; in float vSeed; flat in int vFlag;
+    flat in float vLayer; in float vSeed; flat in float vWindowSeed; flat in int vFlag;
     out vec4 oCol;
     uniform sampler2DArray uTex;
     uniform sampler2D uSig;
@@ -295,7 +306,7 @@ static const char *FS_WORLD = GLSL(
 
         if ((fl & 1) != 0) {
             vec2 cell = floor(vUV * uCells[ly]);
-            float h = hash12(cell + vec2(vSeed * 1.37, vSeed * 0.71));
+            float h = hash12(cell + vec2(vWindowSeed * 1.37, vWindowSeed * 0.71));
             float glass = t.a;
             float fr = pow(1.0 - max(dot(N, V), 0.0), 4.0);
             vec3 r = sky_grad(reflect(-V, N));
@@ -321,10 +332,15 @@ static const char *FS_WORLD = GLSL(
         if ((fl & 4) != 0) col += alb * uNight * vSeed * 0.3;
         if ((fl & 128) != 0) {
             int g = int(vSeed) / 4, lamp = int(vSeed) % 4;
-            int st = int(texelFetch(uSig, ivec2(g, 0), 0).r * 255.0 + 0.5);
+            int st = int(texelFetch(uSig, ivec2(g % 256, g / 256), 0).r * 255.0 + 0.5);
             bool on = (lamp == 0 && st == 2) || (lamp == 1 && st == 1) || (lamp == 2 && st == 0);
             vec3 lc = lamp == 0 ? vec3(5.0, 0.25, 0.15) : (lamp == 1 ? vec3(5.0, 3.0, 0.2) : vec3(0.3, 5.0, 1.8));
             col = on ? lc : vec3(0.015);
+        }
+        if (ly == L_ASPHALT || ly == L_SIDEWALK) {
+            float puddle = smoothstep(0.3, 0.7, vnoise(vPos.xz * 0.14));
+            float wet = uWeather.y * (ly == L_ASPHALT ? 0.45 : 0.18) * puddle;
+            col = mix(col, col * 0.55 + sky_grad(reflect(-V, N)) * 0.6, wet);
         }
         oCol = vec4(apply_fog(col, vPos), ca);
     });
@@ -517,26 +533,27 @@ static const char *FS_SKY = GLSL(
         float disc = smoothstep(0.99993, 0.99997, sd);
         c += uSunGlow * disc * 40.0 * step(0.0, d.y + 0.01);
         if (uNight > 0.02 && d.y > -0.05) {
-            vec3 q = d * 90.0;
-            vec3 cell = floor(q);
-            float h = hash13(cell);
-            if (h > 0.985) {
-                vec3 sp = cell + 0.5 + (vec3(hash13(cell + 1.7), hash13(cell + 5.3), hash13(cell + 9.1)) - 0.5) * 0.7;
-                float s = smoothstep(0.2, 0.0, length(q - sp)) * (0.4 + 2.5 * fract(h * 91.0));
-                c += vec3(0.8, 0.88, 1.0) * s * uNight * smoothstep(0.0, 0.15, d.y);
+            for (int i = 0; i < 36; i++) {
+                float s = smoothstep(0.999994, 0.9999995, dot(d, uStars[i].xyz));
+                c += vec3(0.8, 0.88, 1.0) * s * uStars[i].w * 2.0 * uNight * smoothstep(0.0, 0.1, d.y) * (1.0 - uWeather.x);
             }
         }
         float md = dot(d, uMoonDir);
         if (uMoonDir.y > -0.1) {
-            float m = smoothstep(0.99935, 0.99955, md);
+            float m = smoothstep(0.999987, 0.999990, md);
             float tex = 0.75 + 0.25 * vnoise(d.xz * 220.0 + d.y * 130.0);
-            c += vec3(0.85, 0.9, 1.0) * m * tex * 2.2 * uNight;
-            c += vec3(0.35, 0.45, 0.7) * pow(max(md, 0.0), 300.0) * 0.25 * uNight;
+            vec3 east = normalize(cross(vec3(0,1,0), uMoonDir));
+            vec3 north = cross(uMoonDir, east);
+            vec2 disc = vec2(dot(d,east),dot(d,north)) / 0.0046;
+            vec3 normal = east * disc.x + north * disc.y - uMoonDir * sqrt(max(0.0,1.0-dot(disc,disc)));
+            float lit = max(dot(normal,uSunDir),0.0);
+            vec3 moon = vec3(0.85,0.9,1.0) * tex * (0.012 + lit * 2.2);
+            c = mix(c,moon,m * (1.0-uWeather.x));
         }
         if (d.y > 0.01) {
             vec2 p = d.xz / (d.y + 0.2) * 1.4 + vec2(uTime * 0.01, uTime * 0.004);
             float n = fbm(p);
-            float cover = smoothstep(0.5, 0.78, n) * smoothstep(0.01, 0.2, d.y);
+            float cover = smoothstep(mix(0.5, 0.24, uWeather.x), mix(0.78, 0.46, uWeather.x), n) * smoothstep(0.01, 0.2, d.y);
             float n2 = fbm(p + uLDir.xz * 0.12);
             float lit = clamp((n - n2) * 3.5 + 0.55, 0.0, 1.0);
             vec3 cl = mix(uTop * 0.8 + uHor * 0.35, uSunGlow * 1.3 + uTop * 0.7 + uHor * 0.3, lit);
@@ -637,13 +654,120 @@ static const char *FS_FXAA = GLSL(
 
 static Prog pr_world, pr_glass, pr_water, pr_car, pr_prop, pr_char, pr_sky;
 static Prog pr_shw, pr_shmesh, pr_shskin;
-static Prog pr_bright, pr_down, pr_up, pr_compose, pr_fxaa;
+/* Retro views. Glyph atlas layout (see render_init): 0-9 brightness ramp " .:-=+*#%@",
+   10-14 edges "|-/\_", 15-24 data glyphs "01<>[]{}$&". */
+static const char *FS_RETRO = GLSL(
+    in vec2 vUV; out vec4 oCol;
+    uniform sampler2D uSrc, uSrc2;
+    uniform vec2 uTexel;
+    uniform int uViewMode;
+    uniform float uTime;
+    uniform sampler2D uDepth;
+    const float NG = 25.0;
+    const vec2 CS = vec2(8.0, 12.0);
+    float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    vec3 cellc(vec2 cell, vec2 cs) {
+        vec2 b = cell * cs;
+        return 0.25 * (texture(uSrc, (b + cs * vec2(0.3, 0.3)) * uTexel).rgb + texture(uSrc, (b + cs * vec2(0.7, 0.3)) * uTexel).rgb
+                     + texture(uSrc, (b + cs * vec2(0.3, 0.7)) * uTexel).rgb + texture(uSrc, (b + cs * vec2(0.7, 0.7)) * uTexel).rgb);
+    }
+    /* Metres to the nearest surface in a cell (camera planes 0.25 / 2800); sky reads as very far. */
+    float cell_dist(vec2 cell, vec2 cs) {
+        vec2 b = cell * cs;
+        float d = min(min(texture(uDepth, (b + cs * vec2(0.25, 0.25)) * uTexel).r, texture(uDepth, (b + cs * vec2(0.75, 0.25)) * uTexel).r),
+                      min(texture(uDepth, (b + cs * vec2(0.25, 0.75)) * uTexel).r, texture(uDepth, (b + cs * vec2(0.75, 0.75)) * uTexel).r));
+        if (d >= 0.99999) return 1e5;
+        return 0.25 * 2800.0 / (2800.0 - d * (2800.0 - 0.25));
+    }
+    float glyph(float g, vec2 local) { return texture(uSrc2, vec2((g + local.x) / NG, 1.0 - local.y)).a; }
+    /* Outline glyph from the brightness gradient across neighbouring cells, or -1. */
+    float edge_glyph(vec2 cell, vec2 cs, float thr, out float strength) {
+        float gx = lum(cellc(cell + vec2(1.0, 0.0), cs)) - lum(cellc(cell - vec2(1.0, 0.0), cs));
+        float gy = lum(cellc(cell + vec2(0.0, 1.0), cs)) - lum(cellc(cell - vec2(0.0, 1.0), cs));
+        strength = length(vec2(gx, gy));
+        if (strength < thr) return -1.0;
+        float ax = abs(gx), ay = abs(gy);
+        if (ax > ay * 2.2) return 10.0;
+        if (ay > ax * 2.2) return gy > 0.0 ? 14.0 : 11.0;
+        return gx * gy > 0.0 ? 13.0 : 12.0;
+    }
+    void main() {
+        vec2 size = 1.0 / uTexel;
+        if (uViewMode == 1) {
+            vec2 b = floor(vUV * size / 4.0) * 4.0;
+            vec3 c = 0.25 * (texture(uSrc, (b + vec2(1.0, 1.0)) * uTexel).rgb + texture(uSrc, (b + vec2(3.0, 1.0)) * uTexel).rgb
+                           + texture(uSrc, (b + vec2(1.0, 3.0)) * uTexel).rgb + texture(uSrc, (b + vec2(3.0, 3.0)) * uTexel).rgb);
+            oCol = vec4(floor(c * 15.0 + 0.5) / 15.0, 1.0);
+            return;
+        }
+        vec2 grid = vUV * size / CS, cell = floor(grid), local = fract(grid);
+        vec3 c = cellc(cell, CS);
+        float l = lum(c), es;
+        if (uViewMode == 2) {
+            /* ASCII: every cell carries a dimmed backing of its own colour so shapes read at a glance;
+               bold glyphs on top, and outline glyphs where brightness changes. */
+            float eg = edge_glyph(cell, CS, 0.24, es);
+            float g = eg >= 0.0 ? eg : floor(clamp(pow(l, 0.7) * 9.99, l > 0.035 ? 1.0 : 0.0, 9.0));
+            vec3 fg = clamp(c * (eg >= 0.0 ? 1.8 : 1.5) + (eg >= 0.0 ? 0.18 : 0.1), 0.0, 1.0);
+            vec3 bg = c * 0.48 + 0.015;
+            oCol = vec4(mix(bg, fg, glyph(g, local)), 1.0);
+            return;
+        }
+        /* Cyber: a city made of data. As in Grow Now's ASCII City, nearby surfaces use larger,
+           brighter clusters of characters and distant ones get smaller and fade into the dark:
+           16x24 cells within 16 m, 8x12 to 220 m, 4x6 beyond. Sky is empty apart from data rain. */
+        vec2 big = vec2(16.0, 24.0), bcell = floor(vUV * size / big);
+        float dist = cell_dist(bcell, big);
+        vec2 cs = CS;
+        if (dist < 16.0) cs = big;
+        else {
+            dist = cell_dist(cell, CS);
+            if (dist > 220.0 && dist < 1e4) cs = vec2(4.0, 6.0);
+        }
+        grid = vUV * size / cs; cell = floor(grid); local = fract(grid);
+        if (cs.x != CS.x) { c = cellc(cell, cs); l = lum(c); dist = cell_dist(cell, cs); }
+        float far = dist >= 1e4 ? 1.0 : 0.0;
+        float near = (1.0 - far) * clamp(exp(-max(dist - 10.0, 0.0) / 520.0), 0.22, 1.0) * (cs.x > 8.0 ? 1.25 : 1.0);
+        float lit = smoothstep(0.55, 0.85, l);
+        vec3 neon = mix(vec3(0.1, 1.0, 0.55), vec3(0.15, 0.7, 1.0), clamp((c.b - c.g) * 4.0 + 0.5, 0.0, 1.0));
+        neon = mix(neon, mix(vec3(1.0, 0.2, 0.75), vec3(1.0, 0.72, 0.2), clamp((c.r - c.b) * 3.0, 0.0, 1.0)), lit);
+        /* Silhouettes and lights carry the image; flat surfaces stay sparse and dim. */
+        float eg = edge_glyph(cell, cs, 0.1, es);
+        float g = eg >= 0.0 ? eg : floor(clamp(pow(l, 0.9) * 6.0 + lit * 4.0, 1.0, 9.0));
+        if (eg < 0.0 && lit < 0.5 && g >= 3.0 && h21(cell) < 0.18) g = 15.0 + floor(h21(cell + 17.0) * 10.0);
+        float k = (eg >= 0.0 ? 0.85 + 2.0 * es : 0.12 + 0.6 * l + 1.1 * lit) * near;
+        vec3 fg = neon * k;
+        vec3 bg = vec3(0.004, 0.008, 0.018) + neon * 0.07 * near * (0.4 + l);
+        float m = glyph(g, local);
+        /* Data rain in the sky and far haze: a third of the columns carry a falling stream. */
+        float rows = size.y / CS.y;
+        if (far > 0.5) { cell = floor(vUV * size / CS); local = fract(vUV * size / CS); }
+        if (far > 0.5 && h21(vec2(cell.x, 7.0)) < 0.33) {
+            float speed = 6.0 + 10.0 * h21(vec2(cell.x, 3.0));
+            float head = rows + 20.0 - mod(uTime * speed + h21(vec2(cell.x, 9.0)) * 200.0, rows + 40.0);
+            float trail = cell.y - head;
+            if (trail >= 0.0 && trail < 14.0) {
+                float rg = 15.0 + floor(h21(cell + floor(uTime * 6.0)) * 10.0);
+                float r = glyph(rg, local) * (1.0 - trail / 14.0) * far;
+                fg = mix(fg, trail < 1.0 ? vec3(0.75, 1.0, 0.85) : vec3(0.1, 0.85, 0.4), r);
+                m = max(m * near, r);
+            }
+        }
+        vec3 col = mix(bg, fg, m);
+        col *= 0.9 + 0.1 * step(0.5, fract(gl_FragCoord.y * 0.5));
+        oCol = vec4(col, 1.0);
+    });
+
+static Prog pr_bright, pr_down, pr_up, pr_compose, pr_fxaa, pr_retro;
+static GLuint ascii_font;
 
 static GLuint vao_empty;
 static GLuint shadow_fbo, shadow_tex;
 static struct {
     int w, h;
     GLuint msaa_fbo, msaa_col, msaa_depth;
+    GLuint dep_fbo, dep_tex;     /* resolved depth, only for the cyber view */
     GLuint res_fbo, res_tex;
     GLuint ldr_fbo, ldr_tex;
     GLuint b_fbo[NB], b_tex[NB];
@@ -687,6 +811,8 @@ static void use(Prog *p)
     V3(U_SUNGLOW, S.sunglow); V3(U_SKY, S.sky); V3(U_GND, S.gnd); V3(U_TOP, S.top); V3(U_HOR, S.hor);
     V3(U_FOG, S.fog); V3(U_CAM, S.cam);
     F1(U_FOGDEN, S.fogden); F1(U_NIGHT, S.night); F1(U_TIME, S.time);
+    if (p->u[U_WEATHER] >= 0) glUniform4f(p->u[U_WEATHER], env_cloud, env_wetness, env_fog, env_rain);
+    if (p->u[U_STARS] >= 0) glUniform4fv(p->u[U_STARS], REAL_SKY_MAX_STARS, real_sky_star_data());
     if (p->u[U_SHINFO] >= 0) glUniform4fv(p->u[U_SHINFO], 1, S.shinfo);
     if (p->u[U_LIGHTS] >= 0) glUniform4fv(p->u[U_LIGHTS], MAX_LIGHTS, S.lights);
     if (p->u[U_LIGHTCOL] >= 0) glUniform3fv(p->u[U_LIGHTCOL], MAX_LIGHTS, S.lcols);
@@ -720,6 +846,7 @@ static void fbo_check(const char *what)
 static void free_targets(void)
 {
     if (!T.w) return;
+    glDeleteFramebuffers(1, &T.dep_fbo); glDeleteTextures(1, &T.dep_tex);
     glDeleteFramebuffers(1, &T.msaa_fbo); glDeleteRenderbuffers(1, &T.msaa_col); glDeleteRenderbuffers(1, &T.msaa_depth);
     glDeleteFramebuffers(1, &T.res_fbo); glDeleteTextures(1, &T.res_tex);
     glDeleteFramebuffers(1, &T.ldr_fbo); glDeleteTextures(1, &T.ldr_tex);
@@ -741,6 +868,14 @@ static void make_targets(int w, int h)
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, MSAA, GL_DEPTH_COMPONENT24, w, h);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, T.msaa_depth);
     fbo_check("msaa");
+
+    T.dep_tex = make_tex(w, h, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, GL_NEAREST);
+    glGenFramebuffers(1, &T.dep_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, T.dep_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, T.dep_tex, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    fbo_check("depth");
 
     T.res_tex = make_tex(w, h, GL_RGBA16F, GL_RGBA, GL_FLOAT, GL_LINEAR);
     glGenFramebuffers(1, &T.res_fbo);
@@ -821,6 +956,26 @@ void render_init(void)
     pr_up = prog_make(VS_FULL, FS_UP);
     pr_compose = prog_make(VS_FULL, FS_COMPOSE);
     pr_fxaa = prog_make(VS_FULL, FS_FXAA);
+    pr_retro = prog_make(VS_FULL, FS_RETRO);
+    /* 25 glyphs of 8x12, drawn twice one pixel apart so they read bold at small sizes. */
+    static const char atlas_glyphs[] = " .:-=+*#%@|-/\\_01<>[]{}$&";
+    int nglyph = (int)sizeof atlas_glyphs - 1;
+    Image glyphs = GenImageColor(nglyph * 8, 12, BLANK);
+    for (int i = 0; i < nglyph; i++) {
+        char letter[2] = { atlas_glyphs[i], 0 };
+        float w = MeasureTextEx(GetFontDefault(), letter, 10, 0).x;
+        float x = i * 8 + floorf((7 - w) * 0.5f);
+        ImageDrawTextEx(&glyphs, GetFontDefault(), letter, (Vector2){ x, 1 }, 10, 0, WHITE);
+        if (i) ImageDrawTextEx(&glyphs, GetFontDefault(), letter, (Vector2){ x + 1, 1 }, 10, 0, WHITE);
+    }
+    glGenTextures(1, &ascii_font);
+    glBindTexture(GL_TEXTURE_2D, ascii_font);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, nglyph * 8, 12, 0, GL_RGBA, GL_UNSIGNED_BYTE, glyphs.data);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    UnloadImage(glyphs);
 
     glGenVertexArrays(1, &vao_empty);
     make_shadow_map();
@@ -861,7 +1016,9 @@ static void scene_colors(float e)
     bool use_sun = e >= -0.06f;
     S.lcol = use_sun ? sunc : moonc;
     S.sundir = sun_dir;
-    S.moondir = Vector3Negate(sun_dir);
+    const float *moon = real_sky_moon_dir();
+    S.moondir = real_sky_active() ? (Vector3){ moon[0], moon[1], moon[2] } : Vector3Negate(sun_dir);
+    if (!use_sun && real_sky_active()) S.lcol = Vector3Scale(S.lcol, real_sky_moon_light() * smooth(-0.02f, 0.1f, S.moondir.y));
     S.ldir = use_sun ? sun_dir : S.moondir;
     S.sunglow = Vector3Scale((Vector3){ 1.0f, 0.62f + 0.3f * (1 - low), 0.35f + 0.5f * (1 - low) }, vis * (0.6f + 0.4f * low));
 
@@ -873,6 +1030,10 @@ static void scene_colors(float e)
     Vector3 nightAmb = { 0.022f, 0.036f, 0.075f };
     S.sky = mixv(nightAmb, skyAmb, day);
     S.gnd = mixv((Vector3){ 0.012f, 0.016f, 0.03f }, Vector3Add(Vector3Scale(S.hor, 0.3f), (Vector3){ 0.14f, 0.12f, 0.1f }), day);
+    if (real_city_active) {
+        S.sky = Vector3Add(S.sky, Vector3Scale((Vector3){ 0.065f, 0.080f, 0.11f }, 1 - day));
+        S.gnd = Vector3Add(S.gnd, Vector3Scale((Vector3){ 0.040f, 0.046f, 0.060f }, 1 - day));
+    }
     S.fog = mixv(S.hor, Vector3Scale(S.hor, 0.9f), 0.5f);
     S.fogden = Lerp(0.00048f, 0.0009f, 1 - day);
     S.night = 1 - smooth(-0.14f, 0.1f, e);
@@ -882,6 +1043,16 @@ static void scene_colors(float e)
     Vector3 tint = mixv(mixv((Vector3){ 0.92f, 0.98f, 1.1f }, (Vector3){ 1.0f, 1.0f, 1.0f }, day), (Vector3){ 1.07f, 0.98f, 0.88f }, g);
     S.grade[0] = tint.x; S.grade[1] = tint.y; S.grade[2] = tint.z;
     S.grade[3] = Lerp(0.88f, 1.06f, day) + 0.06f * g;
+    if (env_cloud > 0) {
+        S.lcol = Vector3Scale(S.lcol, 1 - 0.7f * env_cloud);
+        S.sunglow = Vector3Scale(S.sunglow, 1 - 0.9f * env_cloud);
+        Vector3 cloud = mixv((Vector3){ 0.025f, 0.032f, 0.05f }, (Vector3){ 0.24f, 0.27f, 0.31f }, day);
+        S.top = mixv(S.top, cloud, env_cloud * 0.88f);
+        S.hor = mixv(S.hor, Vector3Scale(cloud, 1.3f), env_cloud * 0.85f);
+        S.sky = mixv(S.sky, Vector3Scale(cloud, 1.5f), env_cloud * 0.6f);
+        S.fog = mixv(S.fog, Vector3Scale(cloud, 1.25f), env_cloud * 0.9f);
+    }
+    S.fogden += env_fog * 0.009f;
     r_sun_col = S.lcol; r_amb_col = S.sky; r_fog_col = S.fog; r_night = S.night;
 }
 
@@ -1000,11 +1171,24 @@ static void post(GLuint out_fbo, const GLint *vp)
 
     glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
     glViewport(vp[0], vp[1], vp[2], vp[3]);
-    use(&pr_fxaa);
+    Prog *final = render_view == VIEW_NORMAL ? &pr_fxaa : &pr_retro;
+    use(final);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, T.ldr_tex);
-    glUniform1i(pr_fxaa.u[U_SRC], 0);
-    glUniform2f(pr_fxaa.u[U_TEXEL], 1.0f / T.w, 1.0f / T.h);
+    glUniform1i(final->u[U_SRC], 0);
+    glUniform2f(final->u[U_TEXEL], 1.0f / T.w, 1.0f / T.h);
+    if (render_view != VIEW_NORMAL) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, ascii_font);
+        glUniform1i(final->u[U_SRC2], 1);
+        glUniform1i(final->u[U_VIEWMODE], render_view);
+        if (render_view == VIEW_CYBER) {
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, T.dep_tex);
+            glUniform1i(final->u[U_DEPTH], 3);
+            glActiveTexture(GL_TEXTURE0);
+        }
+    }
     fullscreen();
 }
 
@@ -1035,7 +1219,13 @@ void render_frame(int w, int h)
     r_cam_right = Vector3Normalize(Vector3CrossProduct(fwd, cam.up));
     r_cam_up = Vector3CrossProduct(r_cam_right, fwd);
 
-    sun_dir = sun_from_hours(day_hours);
+    real_sky_update(day_hours + env_day * 24.0f);
+    if (real_sky_active()) {
+        const float *d = real_sky_dir();
+        sun_dir = Vector3Normalize((Vector3){ d[0], d[1], d[2] });
+    } else {
+        sun_dir = sun_from_hours(day_hours);
+    }
     S.vp = r_vp;
     S.invvp = MatrixInvert(r_vp);
     S.cam = eye;
@@ -1069,6 +1259,7 @@ void render_frame(int w, int h)
         world_draw_part(GEO_SOLID);
         cars_draw(PASS_SHADOW);
         peds_draw(PASS_SHADOW);
+        rural_draw(PASS_SHADOW);
         cops_draw(PASS_SHADOW);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1102,6 +1293,7 @@ void render_frame(int w, int h)
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     cars_draw(PASS_MAIN);
     peds_draw(PASS_MAIN);
+    rural_draw(PASS_MAIN);
     pickups_draw(PASS_MAIN);
     cops_draw(PASS_MAIN);
 
@@ -1120,6 +1312,10 @@ void render_frame(int w, int h)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, T.msaa_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, T.res_fbo);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (render_view == VIEW_CYBER) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, T.dep_fbo);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    }
     post((GLuint)fbo, vp);
 
     // hand raylib back the state it expects

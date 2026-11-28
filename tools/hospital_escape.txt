@@ -1,0 +1,7 @@
+# Real Manhattan hospital regression: this location lies beyond the old +/-638 clamp.
+0.1 respawn hospital
+0.2 shot hospital
+0.3 hold sprint
+0.3 move 0 1
+2.0 shot escaped
+2.1 end

@@ -18,6 +18,7 @@ enum {
     BTN_ENTER = 1 << 4, BTN_RELOAD = 1 << 5, BTN_NEXT = 1 << 6, BTN_PREV = 1 << 7,
     BTN_HORN = 1 << 8, BTN_MAP = 1 << 9, BTN_PAUSE = 1 << 10, BTN_CAM = 1 << 11,
     BTN_RADIO = 1 << 12, BTN_CROUCH = 1 << 13,
+    BTN_WEATHER = 1 << 14, BTN_CLOCK = 1 << 15,
 };
 
 typedef struct {
@@ -94,6 +95,7 @@ void pose_matrices(const Quaternion *rot, Vector3 hips, Matrix *out);    // loca
 // ---- world (world.c): the city, its graphs and static collision
 
 #define WORLD_HALF 640.0f
+#define COUNTRY_HALF 900.0f
 
 typedef struct { Vector3 p, n; float t; int kind, id; } Hit;
 enum { HIT_NONE, HIT_WORLD, HIT_CAR, HIT_PED };
@@ -103,6 +105,7 @@ typedef struct {
     int next[3], nnext; // lanes that continue from b
     int light;          // traffic light group guarding b, -1 if none
     float len, speed;   // m, m/s limit
+    float stop;         // m before b where traffic halts for the light
 } Lane;
 
 typedef struct {
@@ -118,7 +121,20 @@ extern WalkNode *walk; extern int nwalk;
 extern Shop *shops; extern int nshops;
 extern Vector3 hospital_pos, police_pos;
 
+// optional offline OSM-backed city; NULL keeps the procedural world
+extern const char *real_city_path;
+extern const char *real_city_name;
+extern long long real_city_time;   // unix seconds for the simulated date's local midnight
+extern int real_city_active;
+extern int country_active;         // default procedural rural world; OSM stays behind --city
+
+typedef struct { float x0, z0, x1, z1; } CountryField;
+int  country_fields(CountryField *out, int max);
+
 void world_build(uint32_t seed);
+Vector4 world_limits(void);                     // x min, z min, x max, z max
+Vector3 world_safe_spawn(Vector3 near);
+void cars_city_start(void);
 void world_tick(float dt);                      // traffic lights
 int  light_state(int light);                    // 0 green, 1 yellow, 2 red, for traffic on that light
 bool walk_light_ok(int light);                  // pedestrians may cross
@@ -130,6 +146,10 @@ int  world_boxes(Vector3 c, float r, BoundingBox *out, int max); // solid boxes 
 int  nearest_lane(Vector3 p, float maxd);
 int  nearest_walk(Vector3 p, float maxd);
 void world_draw(int pass);                      // called by render.c
+
+void rural_init(uint32_t seed);                 // farms, livestock, tractors and corn
+void rural_tick(float dt);
+void rural_draw(int pass);
 
 // ---- cars (car.c)
 
@@ -312,5 +332,17 @@ extern uint64_t ticks;
 uint32_t rnd(void);
 float frand(float a, float b);
 void respawn(Vector3 at);
+enum { PAUSE_NONE, PAUSE_RESUME, PAUSE_CREDITS, PAUSE_CITY, PAUSE_QUIT, PAUSE_BACK };
+int hud_pause_action(int w, int h);
+enum { EXIT_QUIT_APP = 20 };
+bool camera_drone_active(void);
+void camera_drone_set(bool active);
+Vector3 camera_focus(void);
+extern bool car_easy_driving;
+extern bool car_mouse_steer;          // in a car, mouse X turns a virtual wheel (hold right mouse to look)
+bool car_mouse_steering(const Input *in);
+enum { VIEW_NORMAL, VIEW_PIXEL, VIEW_ASCII, VIEW_CYBER, VIEW_COUNT };
+extern int render_view;
+const char *render_view_name(void);
 
 #endif

@@ -1,0 +1,35 @@
+# Retro views: the same street and skyline in normal, ASCII and cyber views, day and night.
+0.1 timescale 0
+0.2 hours 12
+0.3 view normal
+0.4 drone 33.3 4.5 190.1 9.6 2.5 209.1
+1.1 shot day-street-normal
+1.2 drone 140 110 -190 0 28 0
+1.9 shot day-skyline-normal
+2.0 view ascii
+2.1 drone 33.3 4.5 190.1 9.6 2.5 209.1
+2.8 shot day-street-ascii
+2.9 drone 140 110 -190 0 28 0
+3.6 shot day-skyline-ascii
+3.7 view cyber
+3.8 drone 33.3 4.5 190.1 9.6 2.5 209.1
+4.5 shot day-street-cyber
+4.6 drone 140 110 -190 0 28 0
+5.3 shot day-skyline-cyber
+5.4 hours 21.5
+5.5 view normal
+5.6 drone 33.3 4.5 190.1 9.6 2.5 209.1
+6.3 shot night-street-normal
+6.4 drone 140 110 -190 0 28 0
+7.1 shot night-skyline-normal
+7.2 view ascii
+7.3 drone 33.3 4.5 190.1 9.6 2.5 209.1
+8.0 shot night-street-ascii
+8.1 drone 140 110 -190 0 28 0
+8.8 shot night-skyline-ascii
+8.9 view cyber
+9.0 drone 33.3 4.5 190.1 9.6 2.5 209.1
+9.7 shot night-street-cyber
+9.8 drone 140 110 -190 0 28 0
+10.5 shot night-skyline-cyber
+10.6 end

@@ -24,7 +24,9 @@ enum {
     L_WIN_STUCCO, L_WIN_BRICK, L_WIN_CONC, L_WIN_GLASS, L_STOREFRONT, L_WIN_PLAIN,
     L_DOOR, L_GARAGE, L_ROLLER, L_AWNING, L_CHAIN, L_FENCE, L_PALM, L_LEAF, L_BARK, L_PALMBARK,
     L_DASH, L_YELLOW, L_EDGE, L_ZEBRA, L_STOP, L_MANHOLE, L_PARKING, L_CROSS, L_SOLAR,
-    L_SIGN0, L_SIGN1, L_SIGN2, L_SIGN3, L_COUNT
+    L_SIGN0, L_SIGN1, L_SIGN2, L_SIGN3,
+    L_STREET0, L_STREET1, L_STREET2, L_STREET3, L_STREET4, L_STREET5, L_STREET6, L_STREET7,
+    L_STREET8, L_STREET9, L_STREET10, L_STREET11, L_STREET12, L_STREET13, L_STREET14, L_STREET15, L_COUNT
 };
 
 // vertex flags, stored in c[3]
@@ -47,6 +49,8 @@ void world_draw_part(int part);
 void world_frame(void);
 int  world_lamps(Vector3 near, Vector4 *out, int max);
 float world_coast(float x, float z);   // metres inland of the shoreline, negative at sea
+const char *world_city_label(void);
+const char *world_street_label(Vector3 p);
 
 // render.c
 #define MAX_LIGHTS 24

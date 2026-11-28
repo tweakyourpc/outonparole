@@ -1,0 +1,24 @@
+0.1 shot ground
+0.2 tap flight
+0.5 shot drone
+0.6 move 0 1
+0.6 hold jump
+1.6 shot flying
+1.7 move 0 0
+1.7 release jump
+2.0 tap view
+2.2 shot pixel
+2.4 tap view
+2.6 shot ascii
+2.8 tap clock
+3.0 tap clock
+3.2 shot fast-a
+3.3 look 0 -0.8
+4.6 look 0 0
+4.7 tap view
+5.0 shot fast-b
+5.2 tap flight
+5.6 shot returned
+5.8 tap pause
+6.0 shot menu
+6.1 end

@@ -12,7 +12,7 @@ GEN := build/assets.c build/sfx.c
 outonparole: $(SRC) $(HEADERS) $(GEN)
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
-build/assets.c: tools/pack.py $(wildcard assets/*)
+build/assets.c: tools/pack.py $(wildcard build/*.npz)
 	python3 tools/pack.py
 
 build/sfx.c: tools/pack_sfx.py $(wildcard assets/sfx/*)
@@ -103,7 +103,7 @@ dist: mac win linux
 
 # a native arm64 linux box with a virtual display, for testing while the mac's screen is locked
 build/oop-test: $(SRC) $(HEADERS) $(GEN) build/rel/shaders.c build/rl-linuxtest/libraylib.a
-	gcc -std=gnu11 -O2 -g -w -Iraw/raylib/src $(REL_SRC) build/rl-linuxtest/libraylib.a -o $@ -no-pie -lm -lpthread -ldl -lrt
+	gcc -std=gnu11 -O2 -g -w -Isrc -Iraw/raylib/src $(REL_SRC) build/rl-linuxtest/libraylib.a -o $@ -no-pie -lm -lpthread -ldl -lrt
 
 testbox: $(SRC) $(HEADERS) $(GEN)
 	@docker image inspect oop-test >/dev/null 2>&1 || docker build -t oop-test -f tools/test.Dockerfile tools

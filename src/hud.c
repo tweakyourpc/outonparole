@@ -6,9 +6,12 @@
 #include "rlgl.h"
 #include "combat.h"
 #include "cops.h"
+#include "city.h"
+#include "environment.h"
+#include "real_sky.h"
 
 #define MAP_PX 2048
-#define MAP_M 1280.0f
+static float MAP_M = 1280.0f;
 
 static const Color INK = { 238, 240, 244, 255 };
 static const Color DIM = { 150, 156, 168, 255 };
@@ -72,6 +75,8 @@ static const Glyph glyphs[128] = {
     ['$'] = { "46 37 17 06 05 14 34 43 42 31 11 02/20 21/27 28", 4 },
     ['('] = { "20 11 17 28", 2 },
     [')'] = { "00 11 17 08", 2 },
+    ['['] = { "20 00 08 28", 2 },
+    [']'] = { "00 20 28 08", 2 },
     ['\''] = { "06 08", 1 },
     ['"'] = { "06 08/26 28", 3 },
     ['='] = { "03 43/05 45", 4 },
@@ -172,6 +177,8 @@ static bool map_ok;
 
 static void build_map(void)
 {
+    Vector4 limits = world_limits();
+    MAP_M = 2 * fmaxf(fmaxf(-limits.x, limits.z), fmaxf(-limits.y, limits.w));
     Color land = { 31, 35, 43, 255 }, water = { 17, 30, 46, 255 }, bld = { 54, 59, 71, 255 };
     Color road = { 92, 99, 112, 255 }, casing = { 14, 16, 21, 255 };
     Image img = GenImageColor(MAP_PX, MAP_PX, land);
@@ -188,7 +195,7 @@ static void build_map(void)
             int n = world_boxes((Vector3){ gx + 14, 0, gz + 14 }, 22, bb, 200);
             for (int i = 0; i < n; i++) {
                 float dx = bb[i].max.x - bb[i].min.x, dz = bb[i].max.z - bb[i].min.z;
-                if (bb[i].max.y < 3.2f || dx * dz < 20) continue;
+                if (bb[i].max.y < 3.2f || (!real_city_active && dx * dz < 20)) continue;
                 ImageDrawRectangle(&img, (int)((bb[i].min.x + MAP_M / 2) * k), (int)((bb[i].min.z + MAP_M / 2) * k),
                                    (int)(dx * k) + 1, (int)(dz * k) + 1, bld);
             }
@@ -309,6 +316,8 @@ static void thousands(int v, char *out, size_t n)
 
 static const char *district(Vector3 p)
 {
+    if (country_active) return "Countryside";
+    if (real_city_active) return world_city_label();
     static const char *layout[9] = {
         "RRRRRRRRB", "RRRRRRRRB", "RPSSRRRRB", "RRSDDDHSB", "RRXDDDSRB", "SSSDDDSSB", "SSSSSSSSB", "IIRRPRRRB", "IIIIIIBBB",
     };
@@ -361,8 +370,7 @@ static void blip(Vector2 p, int kind, float r, float S)
 
 static void beacons(int w, int h, float S)
 {
-    Ped *pl = &peds[PLAYER];
-    Vector3 pp = pl->car >= 0 && cars[pl->car].used ? cars[pl->car].pos : pl->pos;
+    Vector3 pp = camera_focus();
     Vector3 f = Vector3Subtract(cam.target, cam.position);
     for (int i = 0; i < MAX_MARKERS; i++) {
         int kind = marks[i].kind - 1;
@@ -408,6 +416,59 @@ static void shop_panel(int w, int h, float S)
     text("NEXT PREV PICK. ENTER BUYS", x + pw / 2, y + ph - 30 * S, 11 * S, DIM, 1);
 }
 
+static void real_city_badge(float S)
+{
+    if (!real_city_active) return;
+    float M = fmaxf(18, 30 * S);
+    Vector3 p = camera_focus();
+    const char *street = world_street_label(p);
+    char city[32];
+    snprintf(city, sizeof city, "%.30s", world_city_label());
+    float width = fmaxf(text_w(city, 18 * S), text_w(street, 14 * S)) + 24 * S;
+    width = fmaxf(width, 250 * S);
+    DrawRectangle((int)M, (int)M, (int)width, (int)(96 * S), (Color){ 6, 8, 12, 190 });
+    DrawRectangle((int)M, (int)M, (int)(3 * S), (int)(96 * S), ACCENT);
+    text(city, M + 12 * S, M + 8 * S, 18 * S, INK, 0);
+    Vector3 forward = Vector3Subtract(cam.target, cam.position);
+    float heading = atan2f(forward.x, forward.z) * RAD2DEG;
+    if (heading < 0) heading += 360;
+    static const char *dirs[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+    int mins = ((int)(day_hours * 60) % 1440 + 1440) % 1440;
+    char line[64];
+    snprintf(line, sizeof line, "%02d:%02d  /  %s  /  OFFLINE", mins / 60, mins % 60, dirs[(int)((heading + 22.5f) / 45) % 8]);
+    text(line, M + 12 * S, M + 34 * S, 12 * S, ACCENT, 0);
+    text(street, M + 12 * S, M + 55 * S, 14 * S, INK, 0);
+    text("(C) OSM CONTRIBUTORS ODbL", M + 12 * S, M + 78 * S, 10 * S, DIM, 0);
+}
+
+static void environment_panel(float S)
+{
+    float M = fmaxf(18, 30 * S), y = M + (real_city_active ? 110 * S : 0);
+    DrawRectangle((int)M, (int)y, (int)(380 * S), (int)(100 * S), (Color){ 6, 8, 12, 190 });
+    char line[96];
+    snprintf(line, sizeof line, "SIM WEATHER  %s%s", env_weather_name(), env_wetness > 0.5f ? " / WET ROADS" : "");
+    text(line, M + 12 * S, y + 8 * S, 13 * S, INK, 0);
+    int minutes = (int)(day_hours * 60) % 1440;
+    char rate[20];
+    if (env_clock_rate == 0) snprintf(rate, sizeof rate, "FROZEN");
+    else snprintf(rate, sizeof rate, "%.0fX", env_clock_rate);
+    snprintf(line, sizeof line, "%02d:%02d / CLOCK %s / DAY %d", minutes / 60, minutes % 60, rate, env_day);
+    text(line, M + 12 * S, y + 32 * S, 12 * S, ACCENT, 0);
+    text("F3 WEATHER  F4 CLOCK  [ ] HOUR", M + 12 * S, y + 56 * S, 11 * S, DIM, 0);
+    snprintf(line, sizeof line, "SKY %.2f %s / %.2f %s", fabs(real_sky_latitude()), real_sky_latitude() < 0 ? "S" : "N", fabs(real_sky_longitude()), real_sky_longitude() < 0 ? "W" : "E");
+    text(line, M + 12 * S, y + 78 * S, 11 * S, DIM, 0);
+}
+
+static void district_edge(int w, int h, float S)
+{
+    if (!real_city_active) return;
+    Vector3 p = camera_focus();
+    Vector4 b = world_limits();
+    float distance = fminf(fminf(p.x - b.x, b.z - p.x), fminf(p.z - b.y, b.w - p.z));
+    if (distance > 25) return;
+    text("DISTRICT EDGE / F2 CHOOSE ANOTHER CITY", w / 2.0f, h * 0.24f, 18 * S, ACCENT, 1);
+}
+
 static void objective_line(int w, int h, float S)
 {
     if (!objective[0]) return;
@@ -425,7 +486,7 @@ static void radar(int w, int h, float S)
 {
     if (!map_ok && nlanes > 0) build_map();
     Ped *pl = &peds[PLAYER];
-    Vector3 pp = pl->car >= 0 && cars[pl->car].used ? cars[pl->car].pos : pl->pos;
+    Vector3 pp = camera_focus();
     float R = 132 * S, M = fmaxf(18, 30 * S);
     Vector2 c = { M + R + 4 * S, h - M - R - 2 * S };
     Vector3 f = Vector3Subtract(cam.target, cam.position);
@@ -520,6 +581,7 @@ static void radar(int w, int h, float S)
 
     // the player, pointing where the body points
     float yaw = pl->car >= 0 && cars[pl->car].used ? atan2f(car_fwd(&cars[pl->car]).x, car_fwd(&cars[pl->car]).z) : pl->yaw;
+    if (camera_drone_active()) yaw = atan2f(cam.target.x - cam.position.x, cam.target.z - cam.position.z);
     float rel = atan2f(f.x, f.z) - yaw;
     Vector2 a = { c.x + sinf(rel) * 9 * S, c.y - cosf(rel) * 9 * S };
     Vector2 b = { c.x + sinf(rel + 2.5f) * 7 * S, c.y - cosf(rel + 2.5f) * 7 * S };
@@ -646,8 +708,8 @@ static void messages(int w, int h, float S)
 
 static void district_banner(int w, int h, float S)
 {
-    Ped *pl = &peds[PLAYER];
-    Vector3 pp = pl->car >= 0 && cars[pl->car].used ? cars[pl->car].pos : pl->pos;
+    if (real_city_active) return;
+    Vector3 pp = camera_focus();
     const char *n = district(pp);
     if (strcmp(n, dist_name)) {
         if (game_s - dist_t > 0.5f || !dist_name[0]) dist_t = game_s;
@@ -665,6 +727,7 @@ static void district_banner(int w, int h, float S)
 
 static void crosshair(int w, int h, float S)
 {
+    if (camera_drone_active()) return;
     Ped *pl = &peds[PLAYER];
     if (mode != MODE_PLAY || !pl->aiming || pl->car >= 0) return;
     float rf; int rcash;
@@ -692,6 +755,7 @@ static void crosshair(int w, int h, float S)
 
 static void speedo(int w, int h, float S)
 {
+    if (camera_drone_active()) return;
     Ped *pl = &peds[PLAYER];
     if (pl->car < 0 || !cars[pl->car].used) return;
     Car *c = &cars[pl->car];
@@ -732,31 +796,145 @@ static void end_card(int w, int h, float S)
     text(dead ? "Patched up at Mercy General" : "Released from the Civic Center", w / 2.0f, ty + size + 96 * S, 17 * S, alpha(DIM, k2), 1);
 }
 
+static int pause_selection;
+static bool credits_open;
+static float credits_scroll, credits_t;
+
+/* Everything Out on Parole is built from. { "Heading" } starts a section, { "", "Name" } is a centred line. */
+static const char *credits[][2] = {
+    { "Out on Parole" },
+    { "Original game", "shaydex" },
+    { "Real-city edition", "Christopher Davis, with Codex and Claude" },
+    { "Engine and libraries" },
+    { "raylib 6.2", "Ramon Santamaria and contributors (zlib)" },
+    { "GLFW", "windows and input, bundled with raylib (zlib)" },
+    { "glad 2", "OpenGL loader by David Herberth, from the Khronos registry" },
+    { "stb_vorbis, stb_image", "Sean Barrett (public domain / MIT)" },
+    { "FFmpeg", "radio streams and video capture (LGPL / GPL)" },
+    { "Maps and data" },
+    { "OpenStreetMap contributors", "streets and buildings (ODbL 1.0)" },
+    { "Overpass API", "map downloads from public instances" },
+    { "Open-Meteo geocoding", "city search, with GeoNames data (CC BY 4.0)" },
+    { "Radio Browser", "community radio directory" },
+    { "Paul Schlyter", "orbital elements for the Moon" },
+    { "Vertex City", "real-city design reference (MIT)" },
+    { "Art and sound" },
+    { "Quaternius", "characters, animations and guns (CC0)" },
+    { "Kenney", "Car Kit and sound effects (CC0)" },
+    { "comrade1280", "generic passenger car pack (CC BY 4.0)" },
+    { "kazuma, Poly Pizza", "police helicopter (CC0)" },
+    { "OpenGameArt", "Tabasco / Vincent Sevedge, kurt, rubberduck, StarNinjas," },
+    { "", "Joth, TinyWorlds, Till Behrend, Nocturnal_Vanguard, WuxiaScrub (CC0)" },
+    { "Tools" },
+    { "Blender", "car and character pipeline (GPL)" },
+    { "Python, NumPy, Tk", "asset tools and the city picker" },
+    { "GCC and Clang", "compilers" },
+    { "", "Thank you to everyone who builds in the open." },
+};
+#define NCREDITS ((int)(sizeof credits / sizeof credits[0]))
+
+static Rectangle pause_button(int w, int h, float S, int i)
+{
+    float width = 200 * S, gap = 16 * S;
+    return (Rectangle){ w * 0.5f - (4 * width + 3 * gap) * 0.5f + i * (width + gap), h - 106 * S, width, 48 * S };
+}
+
+int hud_pause_action(int w, int h)
+{
+    float S = fmaxf(0.5f, h / 1080.0f);
+    if (credits_open) {
+        credits_scroll -= GetMouseWheelMove() * 60 * S;
+        if (IsKeyDown(KEY_DOWN)) credits_scroll += 8 * S;
+        if (IsKeyDown(KEY_UP)) credits_scroll -= 8 * S;
+        bool back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_BACKSPACE);
+        if (back || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { credits_open = false; return PAUSE_BACK; }
+        return PAUSE_NONE;
+    }
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_UP)) pause_selection = (pause_selection + 3) % 4;
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_DOWN)) pause_selection = (pause_selection + 1) % 4;
+    int action = PAUSE_NONE;
+    if (IsKeyPressed(KEY_ENTER)) action = PAUSE_RESUME + pause_selection;
+    for (int i = 0; i < 4; i++)
+        if (CheckCollisionPointRec(GetMousePosition(), pause_button(w, h, S, i)) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            action = PAUSE_RESUME + i;
+    if (action == PAUSE_CREDITS) {
+        credits_open = true;
+        credits_scroll = 0;
+        credits_t = (float)GetTime();
+        return PAUSE_NONE;
+    }
+    return action;
+}
+
+static void credits_screen(int w, int h, float S)
+{
+    DrawRectangle(0, 0, w, h, (Color){ 4, 5, 8, 235 });
+    float cx = w / 2.0f, rowh = 34 * S, head_gap = 30 * S;
+    float total = NCREDITS * rowh + 8 * head_gap;
+    float auto_scroll = fmaxf(0, ((float)GetTime() - credits_t - 1.5f) * 28 * S);
+    float scroll = Clamp(credits_scroll + auto_scroll, 0, fmaxf(0, total - h * 0.6f));
+    float y = h * 0.16f - scroll;
+    text("CREDITS", cx, y - 70 * S, 52 * S, INK, 1);
+    for (int i = 0; i < NCREDITS; i++) {
+        const char *a = credits[i][0], *b = credits[i][1];
+        if (!b) {
+            y += head_gap;
+            if (y > -rowh && y < h) {
+                text(a, cx, y, 22 * S, ACCENT, 1);
+                DrawRectangle((int)(cx - 30 * S), (int)(y + 30 * S), (int)(60 * S), (int)(3 * S), alpha(ACCENT, 0.7f));
+            }
+            y += rowh + 8 * S;
+            continue;
+        }
+        if (y > -rowh && y < h) {
+            if (!a[0]) text(b, cx, y, 16 * S, DIM, 1);
+            else {
+                text(a, cx - 14 * S, y, 16 * S, INK, 2);
+                text(b, cx + 14 * S, y, 16 * S, DIM, 0);
+            }
+        }
+        y += rowh;
+    }
+    DrawRectangle(0, (int)(h - 70 * S), w, (int)(70 * S), (Color){ 4, 5, 8, 245 });
+    text("ESC, ENTER OR CLICK TO RETURN  /  WHEEL OR ARROWS TO SCROLL", cx, h - 46 * S, 13 * S, DIM, 1);
+}
+
 static void pause_screen(int w, int h, float S)
 {
+    if (credits_open) { credits_screen(w, h, S); return; }
     DrawRectangle(0, 0, w, h, (Color){ 4, 5, 8, 190 });
-    float cx = w / 2.0f, y = h * 0.14f;
+    float cx = w / 2.0f, y = h * 0.07f;
     text("PAUSED", cx, y, 64 * S, INK, 1);
     DrawRectangle((int)(cx - 40 * S), (int)(y + 82 * S), (int)(80 * S), (int)(4 * S), ACCENT);
     static const char *rows[][2] = {
         { "W A S D", "Move" }, { "Mouse", "Look" }, { "Left mouse", "Fire / punch" }, { "Right mouse", "Aim" },
         { "Shift", "Sprint" }, { "Space", "Jump / handbrake" }, { "C or Ctrl", "Crouch" }, { "F or Enter", "Get in / out of a car" },
         { "R", "Reload" }, { "E and Q / wheel", "Switch weapon" }, { "H", "Horn" }, { "V", "Camera distance" },
-        { "F11", "Fullscreen" }, { "M (hold)", "Map" }, { "Esc or P", "Resume" },
+        { "F11", "Fullscreen" }, { "M (hold)", "Map" }, { "F2", "Return to city picker" }, { "Esc or P", "Resume" },
+        { "F3", "Change weather" }, { "F4", "Freeze / 1x / 60x / 600x / 6000x" }, { "[ and ]", "Shift time by one hour" },
+        { "F5", "Drone / return to player" }, { "F6", "Normal / pixel / ASCII / cyber view" }, { "F7", "Mouse / key steering" }, { "F8", "Easy / classic driving" },
+        { "Tab", "Local radio: next station / off" }, { "Ctrl Q", "Quit game and picker" },
     };
     int n = (int)(sizeof rows / sizeof rows[0]);
     int per = (n + 1) / 2;
     float keyw = 0;
     for (int i = 0; i < n; i++) keyw = fmaxf(keyw, text_w(rows[i][0], 17 * S));
     keyw += 24 * S;
-    float colw = fmaxf(400 * S, keyw + 310 * S), top = y + 130 * S, rowh = 38 * S;
+    float colw = fmaxf(480 * S, keyw + 340 * S), top = y + 118 * S, rowh = 32 * S;
     for (int i = 0; i < n; i++) {
         int col = i / per, row = i % per;
         float x0 = cx - colw + col * colw + 10 * S;
-        text(rows[i][0], x0, top + row * rowh, 17 * S, ACCENT, 0);
-        text(rows[i][1], x0 + keyw, top + row * rowh, 17 * S, INK, 0);
+        text(rows[i][0], x0, top + row * rowh, 15 * S, ACCENT, 0);
+        text(rows[i][1], x0 + keyw, top + row * rowh, 15 * S, INK, 0);
     }
-    text("Gamepad: sticks move and look, triggers aim and fire, A jump, Y get in, X reload, back for the map", cx, top + per * rowh + 40 * S, 13 * S, DIM, 1);
+    text("DRONE: WASD MOVE / SPACE UP / CTRL DOWN / SHIFT BOOST", cx, top + per * rowh + 18 * S, 13 * S, DIM, 1);
+    static const char *labels[] = { "RESUME", "CREDITS", "CHOOSE CITY", "QUIT" };
+    for (int i = 0; i < 4; i++) {
+        Rectangle b = pause_button(w, h, S, i);
+        bool selected = pause_selection == i || CheckCollisionPointRec(GetMousePosition(), b);
+        DrawRectangleRec(b, selected ? ACCENT : (Color){ 35, 43, 55, 255 });
+        text(labels[i], b.x + b.width / 2, b.y + 16 * S, 17 * S, selected ? (Color){ 8, 10, 14, 255 } : INK, 1);
+    }
 }
 
 static void full_map(int w, int h, float S)
@@ -803,8 +981,9 @@ static void full_map(int w, int h, float S)
         Vector2 sc = to_screen(&v, last_seen);
         DrawRing(sc, (30 + heat_search * 2.5f) * v.s - 1, (30 + heat_search * 2.5f) * v.s + 1, 0, 360, 48, alpha(ACCENT, 0.8f));
     }
-    Vector3 pp = pl->car >= 0 && cars[pl->car].used ? cars[pl->car].pos : pl->pos;
+    Vector3 pp = camera_focus();
     float yaw = pl->car >= 0 && cars[pl->car].used ? atan2f(car_fwd(&cars[pl->car]).x, car_fwd(&cars[pl->car]).z) : pl->yaw;
+    if (camera_drone_active()) yaw = atan2f(cam.target.x - cam.position.x, cam.target.z - cam.position.z);
     Vector2 c = to_screen(&v, pp);
     // the map has +x to the left, so a heading of yaw points at screen angle -yaw from up
     Vector3 hd = { sinf(yaw), 0, cosf(yaw) };
@@ -835,6 +1014,13 @@ void hud_draw(int w, int h)
     } else {
         radar(w, h, S);
         status(w, h, S);
+        real_city_badge(S);
+        environment_panel(S);
+        char explore[96];
+        snprintf(explore, sizeof explore, "%s / %s / F5 DRONE / F6 VIEW / ESC MENU", camera_drone_active() ? "DRONE" : car_easy_driving ? "EASY DRIVE" : "CLASSIC DRIVE", render_view_name());
+        text(explore, w / 2.0f, h - 22 * S, 12 * S, DIM, 1);
+        if (camera_drone_active()) text("WASD MOVE / SPACE UP / CTRL DOWN / SHIFT BOOST", w / 2.0f, h - 50 * S, 14 * S, INK, 1);
+        district_edge(w, h, S);
         messages(w, h, S);
         beacons(w, h, S);
         objective_line(w, h, S);

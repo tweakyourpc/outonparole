@@ -1,0 +1,11 @@
+0.1 shot parked
+0.2 tap enter
+1.8 move 0 1
+3.3 shot straight
+3.4 move 1 1
+4.0 shot right
+4.1 move -1 1
+4.7 shot left
+4.8 move 0 -1
+6.2 shot braked
+6.3 end

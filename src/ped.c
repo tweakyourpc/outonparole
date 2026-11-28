@@ -234,6 +234,7 @@ static void knock_down(int i, Vector3 impulse, float secs)
 
 void ped_damage(int i, float dmg, Vector3 impulse, int attacker, int weapon)
 {
+    if (i == PLAYER && camera_drone_active()) return;
     if (i < 0 || i >= MAX_PEDS) return;
     Ped *p = &peds[i];
     Priv *v = &pv[i];
@@ -497,12 +498,23 @@ static void player_foot(const Input *in, float dt)
     else if (mag > 0.1f) want_yaw = atan2f(wd.x, wd.z);
     p->yaw = turn_to(p->yaw, want_yaw, p->aiming ? 16 : sprint ? 7 : 11, dt);
 
+    Vector3 before_move = p->pos;
     p->pos.x += hv.x * dt;
     p->pos.z += hv.z * dt;
-    p->pos.x = Clamp(p->pos.x, -WORLD_HALF + 2, WORLD_HALF - 2);
-    p->pos.z = Clamp(p->pos.z, -WORLD_HALF + 2, WORLD_HALF - 2);
-    world_push(&p->pos, 0.32f, 1.75f);
+    Vector4 bounds = world_limits();
+    p->pos.x = Clamp(p->pos.x, bounds.x + 2, bounds.z - 2);
+    p->pos.z = Clamp(p->pos.z, bounds.y + 2, bounds.w - 2);
+    bool wall_hit = world_push(&p->pos, 0.32f, 1.75f);
+    Vector3 before_cars = p->pos;
     cars_push(&p->pos, 0.35f);
+    if (getenv("OOP_MOVEMENT_TRACE") && ticks % 30 == 0 && mag > 0.1f) {
+        float actual = hypotf(p->pos.x - before_move.x, p->pos.z - before_move.z) / dt;
+        fprintf(stderr, "move %.2f x=%.3f z=%.3f wanted=%.2f actual=%.2f wall=%d car=%d edge=%d\n",
+                game_s, p->pos.x, p->pos.z, hs, actual, wall_hit,
+                Vector3DistanceSqr(before_cars, p->pos) > 1e-8f,
+                p->pos.x <= bounds.x + 2.01f || p->pos.x >= bounds.z - 2.01f ||
+                p->pos.z <= bounds.y + 2.01f || p->pos.z >= bounds.w - 2.01f);
+    }
 
     if ((in->hit & BTN_JUMP) && v->grounded && !v->crouch && !water) {
         v->vy = JUMP_MS;
@@ -562,7 +574,19 @@ static void player_car(const Input *in, float dt)
     Priv *v = &pv[PLAYER];
     Car *c = &cars[p->car];
     seat_update(PLAYER, dt);
-    c->steer = in->mx;
+    /* Mouse steering: sideways mouse movement turns a virtual wheel that stays put while
+       the mouse rests, then drifts back to centre. A/D take over whenever held. */
+    static float wheel, idle;
+    static int wheel_car = -1;
+    if (wheel_car != p->car) { wheel = 0; wheel_car = p->car; }
+    float steer = in->mx;
+    if (car_mouse_steering(in)) {
+        if (in->lx != 0) { wheel = Clamp(wheel + in->lx * 1.6f, -1, 1); idle = 0; }
+        else if ((idle += dt) > 0.35f) wheel *= expf(-1.4f * dt);
+        if (in->mx != 0) wheel = 0;
+        else steer = wheel;
+    } else wheel = 0;
+    c->steer = steer;
     c->throttle = fmaxf(in->my, 0);
     c->brake = fmaxf(-in->my, 0);
     c->handbrake = (in->held & BTN_JUMP) != 0;
@@ -891,7 +915,7 @@ static void separate(void)
 
 static bool spawn_walker(bool boot)
 {
-    Vector3 pp = peds[PLAYER].pos;
+    Vector3 pp = camera_focus();
     for (int tries = 0; tries < 6; tries++) {
         float a = frand(0, 2 * PI), r = boot ? frand(10, 120) : frand(70, 140);
         int n = nearest_walk((Vector3){ pp.x + sinf(a) * r, 0, pp.z + cosf(a) * r }, 22);
@@ -929,7 +953,7 @@ static bool spawn_walker(bool boot)
 
 static void crowd(void)
 {
-    Vector3 pp = peds[PLAYER].pos;
+    Vector3 pp = camera_focus();
     int count = 0;
     for (int i = 1; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];

@@ -4,7 +4,8 @@
 
 <p align="center">
   <b>One man. One farm. Every city on Earth.</b><br>
-  A small open-world crime game in C and raylib, built to fit on a floppy disk.
+  A small open-world crime game in C and raylib, built to fit on a floppy disk.<br>
+  <a href="https://www.youtube.com/watch?v=WmqnmewPjt8">▶ Watch the promo on YouTube</a>
 </p>
 
 <p align="center">
@@ -108,7 +109,7 @@ This needs Linux with Xvfb.
 
 ## The promo
 
-<a href="https://github.com/tweakyourpc/outonparole/releases/tag/promo-cash-calloway">
+<a href="https://www.youtube.com/watch?v=WmqnmewPjt8">
   <img src="docs/media/promo.jpg" alt="Watch the promo: Cash Calloway Makes a Trailer. Cash at his laptop with a video editor on screen." width="100%">
 </a>
 
@@ -116,7 +117,7 @@ In **Cash Calloway Makes a Trailer**, the game's hero walks into his farmhouse,
 opens real creative apps on the in-game laptop, scrubs his own edit back to the
 day he arrived, and exports the over-the-top trailer you're watching. Every shot
 is the real game and every screen is a real app session; the narration is offline
-text-to-speech. [Watch it (4 min)](https://github.com/tweakyourpc/outonparole/releases/tag/promo-cash-calloway).
+text-to-speech. [Watch it on YouTube (4 min)](https://www.youtube.com/watch?v=WmqnmewPjt8).
 The scripts that made it are in [`trailer/promo/`](trailer/promo/).
 
 ## Play

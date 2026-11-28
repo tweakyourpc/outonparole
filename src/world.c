@@ -3408,7 +3408,7 @@ static void country_church(float x, float z, float w, float d, float h)
 
 /* The player's house by the starting road: a real room with a desk, chair
    and laptop. office_* tell the laptop and camera where things are. */
-Vector3 office_seat, office_screen[4];
+Vector3 office_seat, office_screen[4], office_keys[4];
 float office_yaw;
 bool office_ready;
 
@@ -3451,17 +3451,37 @@ static void country_home(float x0, float z0)
         sbox(lx, y, lz, lx + 0.06f, y + 0.72f, lz + 0.06f, dark, dark);
     }
     add_box(dx - 0.8f, y, dz, dx + 0.8f, y + 0.76f, dz + 0.75f);
+    /* a silver gaming laptop: dark key deck, 70 keys (one wide spacebar) that
+       the laptop module lights with an RGB wave, and a touchpad */
     float ly = y + 0.76f, lz = dz + 0.22f;
-    sbox(dx - 0.2f, ly, lz, dx + 0.2f, ly + 0.02f, lz + 0.28f, lid, lid);              // keyboard half
-    sbox(dx - 0.2f, ly + 0.02f, lz - 0.02f, dx + 0.2f, ly + 0.27f, lz, lid, lid);       // lid
-    vf(GEO_GROUND, 1, dx - 0.18f, dx + 0.18f, lz + 0.002f, ly + 0.035f, ly + 0.26f, glow, 0, 1, 0, 1);
+    Mat alu = mf(M(L_PLAIN, 0xdfe3ea), F_INTER, 0), deck = mf(M(L_PLAIN, 0x141519), F_INTER, 0);
+    Mat cap = mf(M(L_PLAIN, 0x26272d), F_INTER, 0), pad = mf(M(L_PLAIN, 0xb8bcc4), F_INTER, 0);
+    sbox(dx - 0.2f, ly, lz, dx + 0.2f, ly + 0.018f, lz + 0.28f, alu, alu);
+    sbox(dx - 0.185f, ly + 0.018f, lz + 0.02f, dx + 0.185f, ly + 0.019f, lz + 0.165f, deck, deck);
+    sbox(dx - 0.055f, ly + 0.018f, lz + 0.185f, dx + 0.055f, ly + 0.0186f, lz + 0.255f, pad, pad);
+    float kx0 = dx - 0.175f, kx1 = dx + 0.175f, kz0 = lz + 0.03f, kz1 = lz + 0.155f, ky = ly + 0.023f;
+    float kw = (kx1 - kx0) / 14, kd = (kz1 - kz0) / 5;
+    for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 14; c++) {
+            if (r == 4 && c > 4 && c < 10) continue;
+            float span = r == 4 && c == 4 ? 6 : 1;
+            float x0 = kx0 + c * kw + kw * 0.1f, z0 = kz0 + r * kd + kd * 0.1f;
+            sbox(x0, ly + 0.019f, z0, x0 + kw * (span - 0.2f), ky, z0 + kd * 0.8f, cap, cap);
+        }
+    office_keys[0] = V3(kx0, ky, kz0);    // TL, TR, BR, BL as seen from the chair
+    office_keys[1] = V3(kx1, ky, kz0);
+    office_keys[2] = V3(kx1, ky, kz1);
+    office_keys[3] = V3(kx0, ky, kz1);
+    sbox(dx - 0.2f, ly + 0.018f, lz - 0.02f, dx + 0.2f, ly + 0.27f, lz, alu, alu);     // lid
+    sbox(dx - 0.19f, ly + 0.026f, lz - 0.001f, dx + 0.19f, ly + 0.264f, lz + 0.001f, deck, deck);   // bezel
+    vf(GEO_GROUND, 1, dx - 0.18f, dx + 0.18f, lz + 0.003f, ly + 0.035f, ly + 0.26f, glow, 0, 1, 0, 1);
     float cz = dz + 1.25f;
     sbox(dx - 0.24f, y + 0.42f, cz - 0.24f, dx + 0.24f, y + 0.48f, cz + 0.24f, dark, dark);
     sbox(dx - 0.24f, y + 0.48f, cz + 0.2f, dx + 0.24f, y + 1.0f, cz + 0.25f, dark, dark);
     sbox(dx - 0.03f, y, cz - 0.03f, dx + 0.03f, y + 0.42f, cz + 0.03f, dark, dark);
     office_seat = V3(dx, y + 0.48f, cz - 0.05f);
     office_yaw = PI;
-    float sy0 = ly + 0.035f, sy1 = ly + 0.26f, sz = lz + 0.004f;
+    float sy0 = ly + 0.035f, sy1 = ly + 0.26f, sz = lz + 0.005f;
     office_screen[0] = V3(dx - 0.18f, sy1, sz);    // top-left as seen from the chair (facing -z, +x is right)
     office_screen[1] = V3(dx + 0.18f, sy1, sz);    // top-right
     office_screen[2] = V3(dx + 0.18f, sy0, sz);    // bottom-right

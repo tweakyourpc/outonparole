@@ -569,6 +569,27 @@ static void draw_rain(void)
             }
 }
 
+static struct { Vector3 p[4]; Vector4 c; } glows[96];
+static int nglow;
+
+void fx_glow_quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector4 col)
+{
+    if (nglow < 96) { glows[nglow].p[0] = a; glows[nglow].p[1] = b; glows[nglow].p[2] = c; glows[nglow].p[3] = d; glows[nglow++].c = col; }
+}
+
+/* flat lit shapes such as keyboard backlights: the solid middle of the core sprite */
+static void draw_glows(void)
+{
+    float cu = (SP_CORE % 4) * 0.25f + 0.125f, cv = (SP_CORE / 4) * 0.25f + 0.125f;
+    for (int i = 0; i < nglow; i++) {
+        Vector3 *p = glows[i].p;
+        Vector4 c = glows[i].c;
+        vtx(p[0], cu, cv, c); vtx(p[1], cu, cv, c); vtx(p[2], cu, cv, c);
+        vtx(p[0], cu, cv, c); vtx(p[2], cu, cv, c); vtx(p[3], cu, cv, c);
+    }
+    nglow = 0;
+}
+
 static void puff(Vector3 p, float s, float rot, int sprite, Vector4 c)
 {
     float cr = cosf(rot) * s, sr = sinf(rot) * s;
@@ -658,6 +679,7 @@ void fx_draw(int pass)
     if (nvb) flush(false, tint);
     draw_parts(true);
     draw_tracers();
+    draw_glows();
     if (nvb) flush(true, tint);
     glBindVertexArray(0);
 }

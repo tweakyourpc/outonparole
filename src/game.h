@@ -121,7 +121,7 @@ extern Lane *lanes; extern int nlanes;
 extern WalkNode *walk; extern int nwalk;
 extern Shop *shops; extern int nshops;
 extern Vector3 hospital_pos, police_pos;
-extern Vector3 office_seat, office_screen[4];   // the home office chair and the laptop screen corners TL TR BR BL
+extern Vector3 office_seat, office_screen[4], office_keys[4];   // office chair; laptop screen and key grid corners TL TR BR BL
 extern float office_yaw;
 extern bool office_ready;
 
@@ -303,6 +303,7 @@ void fx_tracer(Vector3 a, Vector3 b);
 void fx_shake(float amount);
 void fx_tick(float dt);
 void fx_draw(int pass);
+void fx_glow_quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector4 col);   // additive, drawn once next frame
 
 // ---- home office laptop (laptop.c): real host programs on the in-game screen
 

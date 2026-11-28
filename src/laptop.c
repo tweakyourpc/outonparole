@@ -357,6 +357,50 @@ static void *dpy;
 
 bool laptop_seated(void) { return seated; }
 
+static float key_hot[5][14];
+
+static void key_heat(void)
+{
+    static const char *rows[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" };
+    static const int first[4] = { 1, 1, 1, 2 };
+    for (int r = 0; r < 4; r++)
+        for (int i = 0; rows[r][i]; i++) if (IsKeyPressed(rows[r][i])) key_hot[r][first[r] + i] = 1;
+    static const int keys[] = { KEY_SPACE, KEY_ENTER, KEY_BACKSPACE, KEY_TAB, KEY_ESCAPE, KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT };
+    static const unsigned char at[][2] = { { 4, 4 }, { 2, 12 }, { 0, 13 }, { 1, 0 }, { 0, 0 }, { 3, 0 }, { 3, 13 } };
+    for (int k = 0; k < 7; k++) if (IsKeyPressed(keys[k])) key_hot[at[k][0]][at[k][1]] = 1;
+}
+
+/* RGB backlight: a rainbow wave across the keys, keys flash white as they
+   are typed, and the screen and keys light the desk and the sitter. */
+static void backlight(void)
+{
+    Vector3 pp = peds[PLAYER].pos;
+    float dx = pp.x - office_seat.x, dz = pp.z - office_seat.z, t = (float)GetTime(), dt = GetFrameTime();
+    if (!office_ready || dx * dx + dz * dz > 12 * 12) return;
+    Vector3 a = office_keys[0], du = Vector3Scale(Vector3Subtract(office_keys[1], a), 1.0f / 14),
+            dv = Vector3Scale(Vector3Subtract(office_keys[3], a), 1.0f / 5), up = { 0, 0.0007f, 0 };
+    for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 14; c++) {
+            key_hot[r][c] = fmaxf(0, key_hot[r][c] - dt * 2.5f);
+            if (r == 4 && c > 4 && c < 10) continue;
+            float span = r == 4 && c == 4 ? 6 : 1, h = key_hot[r][c];
+            Vector3 o = Vector3Add(Vector3Add(a, up), Vector3Add(Vector3Scale(du, (float)c), Vector3Scale(dv, (float)r)));
+            Vector3 p0 = Vector3Add(o, Vector3Add(Vector3Scale(du, 0.12f), Vector3Scale(dv, 0.12f)));
+            Vector3 p1 = Vector3Add(o, Vector3Add(Vector3Scale(du, span - 0.12f), Vector3Scale(dv, 0.12f)));
+            Vector3 p2 = Vector3Add(o, Vector3Add(Vector3Scale(du, span - 0.12f), Vector3Scale(dv, 0.88f)));
+            Vector3 p3 = Vector3Add(o, Vector3Add(Vector3Scale(du, 0.12f), Vector3Scale(dv, 0.88f)));
+            float hue = fmodf(c / 14.0f * 0.9f + r * 0.06f - t * 0.3f + 10, 1);
+            Color k = ColorFromHSV(hue * 360, 0.9f, 1);
+            Vector4 col = { Lerp(k.r / 255.0f, 1, h) * 1.3f, Lerp(k.g / 255.0f, 1, h) * 1.3f, Lerp(k.b / 255.0f, 1, h) * 1.3f, 1 };
+            fx_glow_quad(p0, p1, p2, p3, col);
+        }
+    Vector3 sc = Vector3Scale(Vector3Add(office_screen[0], office_screen[2]), 0.5f);
+    light_add(Vector3Add(sc, (Vector3){ 0, 0.05f, 0.35f }), seated ? (Vector3){ 2.4f, 2.7f, 3.4f } : (Vector3){ 0.8f, 0.9f, 1.2f }, 2.8f);
+    Color w = ColorFromHSV(fmodf(0.45f - t * 0.3f + 10, 1) * 360, 0.9f, 1);
+    Vector3 kc = Vector3Scale(Vector3Add(office_keys[0], office_keys[2]), 0.5f);
+    light_add(Vector3Add(kc, (Vector3){ 0, 0.08f, 0.05f }), (Vector3){ w.r / 120.0f, w.g / 120.0f, w.b / 120.0f }, 1.1f);
+}
+
 bool laptop_sit(Vector3 p)
 {
     if (!office_ready || seated) return false;
@@ -430,6 +474,7 @@ Input laptop_input(void)
     Input in = { 0 };
     if (IsKeyPressed(KEY_F12)) { in.hit = BTN_ENTER; return in; }
     if (IsKeyPressed(KEY_F10)) focus = !focus;
+    key_heat();
     Vector2 uv;
     cur_in = quad_ok && unproject(GetMousePosition(), &uv);
     if (cur_in) cur = (Vector2){ uv.x * LW, uv.y * LH };
@@ -468,8 +513,11 @@ static void draw_desktop(void)
     DrawText("Programs close when you quit the game, so save your work.", 72, XH - 28, 18, (Color){ 170, 184, 180, 255 });
 }
 
+void light_add(Vector3 p, Vector3 rgb, float radius);
+
 void laptop_update_screen(void)
 {
+    backlight();
     if (!seated) return;
     if (!rt_ready) { rt = LoadRenderTexture(LW, LH); rt_ready = true; }
 #ifdef __linux__

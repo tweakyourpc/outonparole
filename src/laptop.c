@@ -266,8 +266,8 @@ static void launch(int i)
     a->win = 0;
 }
 
-/* The smallest window manager that works: big windows are fitted to the
-   screen, new windows belong to the program launched last, and the program in
+/* The smallest window manager that works: each program's main window fills the
+   screen, other windows are kept on it, new windows belong to the program launched last, and the program in
    front gets raised. Menus and tooltips (override-redirect) are left alone. */
 static void manage(void)
 {
@@ -283,11 +283,14 @@ static void manage(void)
     for (unsigned k = 0; k < n; k++) {
         XWA wa;
         if (!X.attrs(dpy, kids[k], &wa) || wa.override_redirect || wa.map_state != 2) continue;
-        if (wa.x < 0 || wa.y < 0 || wa.x + wa.width > LW || wa.y + wa.height > XH)
-            X.moveresize(dpy, kids[k], 0, 0, wa.width < LW ? wa.width : LW, wa.height < XH ? wa.height : XH);
         bool owned = false;
         for (int i = 0; i < napps; i++) owned |= apps[i].win == kids[k];
-        if (!owned && front >= 0 && apps[front].pid > 0 && !apps[front].win) apps[front].win = kids[k];
+        if (!owned && front >= 0 && apps[front].pid > 0 && !apps[front].win) { apps[front].win = kids[k]; owned = true; }
+        /* a program's main window is maximised, as on a real laptop; dialogs keep their size but stay on screen */
+        if (owned && (wa.x != 0 || wa.y != 0 || wa.width != LW || wa.height != XH))
+            X.moveresize(dpy, kids[k], 0, 0, LW, XH);
+        else if (!owned && (wa.x < 0 || wa.y < 0 || wa.x + wa.width > LW || wa.y + wa.height > XH))
+            X.moveresize(dpy, kids[k], 0, 0, wa.width < LW ? wa.width : LW, wa.height < XH ? wa.height : XH);
     }
     if (kids) X.xfree(kids);
     if (front >= 0 && apps[front].win) X.raise(dpy, apps[front].win);

@@ -2,6 +2,9 @@
 
 python3 tools/readme_media.py FRAMES_DIR LADDER_DIR OUT_DIR
 
+social-preview.png follows GitHub's repo card template (1280 x 640, text inside an 80 px border);
+it lives in marketing/ and is uploaded by hand under Settings > General > Social preview.
+
 FRAMES_DIR holds stills pulled from game captures (tornado2, combine, cow2, tornado, london,
 junction, night, chase, laptop, wordcraft, tonight-film .png). LADDER_DIR holds the same street in
 the four views (street-normal/pixel/ascii/cyber.png, from a views script). Nothing is painted
@@ -83,6 +86,21 @@ def hero(frames: str, w: int, h: int) -> Image.Image:
     d.text((x, 612 * s), "Real cities from OpenStreetMap. A farm, a combine and a tornado.\n"
                          "A laptop that runs real programs. Written in C with raylib.",
            font=font("Regular", round(24 * s)), fill=DIM, spacing=round(10 * s))
+    return img
+
+
+def social(frames: str) -> Image.Image:
+    """GitHub's repo card: 1280 x 640, with everything that matters inside an 80 px border."""
+    w, h, m = 1280, 640, 80
+    img = shade(cover(load(frames, "tornado2"), w, h, 0.0, 1.0, zoom=1.3), left=0.95, bottom=0.35, reach=0.66)
+    d = ImageDraw.Draw(img)
+    x = m + 16
+    tracked(d, (x, m + 28), "AN OPEN-WORLD CRIME GAME", font("Bold", 20), ACCENT, 4.5)
+    tracked(d, (x - 3, m + 62), "OUT ON", font("Black", 106), INK, 3)
+    tracked(d, (x - 3, m + 166), "PAROLE", font("Black", 106), INK, 3)
+    d.text((x, m + 296), "One rule: stay out of trouble.", font=font("Medium", 34), fill=INK)
+    d.text((x, m + 352), "Real cities from OpenStreetMap. A farm, a combine\nand a tornado. A laptop that runs real programs.",
+           font=font("Regular", 21), fill=DIM, spacing=8)
     return img
 
 
@@ -177,7 +195,7 @@ def promo(frames: str) -> Image.Image:
 def main() -> None:
     frames, views, out = sys.argv[1], sys.argv[2], sys.argv[3]
     os.makedirs(out, exist_ok=True)
-    jobs = {"hero.jpg": lambda: hero(frames, 1600, 800), "social-preview.png": lambda: hero(frames, 1280, 640),
+    jobs = {"hero.jpg": lambda: hero(frames, 1600, 800), "social-preview.png": lambda: social(frames),
             "countryside.jpg": lambda: countryside(frames), "cities.jpg": lambda: cities(frames),
             "sobriety.png": lambda: ladder(views), "laptop.jpg": lambda: laptop(frames),
             "promo.jpg": lambda: promo(frames)}

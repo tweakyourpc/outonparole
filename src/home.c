@@ -270,7 +270,11 @@ static void link_close(void)
 {
     if (link_in >= 0) { close(link_in); link_in = -1; }
     if (link_out >= 0) { close(link_out); link_out = -1; }
-    if (link_pid > 0) { kill(link_pid, SIGTERM); waitpid(link_pid, NULL, 0); link_pid = -1; }
+    if (link_pid > 0) {                                                // never block shutdown on the bridge
+        kill(link_pid, SIGTERM); kill(link_pid, SIGKILL);
+        int st; while (waitpid(link_pid, &st, 0) < 0 && errno == EINTR) {}
+        link_pid = -1;
+    }
 }
 
 static bool link_start(void)
@@ -298,6 +302,7 @@ static bool link_start(void)
     link_out = to[1];
     link_in = from[0];
     fcntl(link_in, F_SETFL, fcntl(link_in, F_GETFL) | O_NONBLOCK);
+    fcntl(link_out, F_SETFL, fcntl(link_out, F_GETFL) | O_NONBLOCK);   // never block the game on a slow bridge
     atexit(link_close);
     return true;
 }
@@ -313,7 +318,8 @@ static void link_send(const char *fmt, ...)
     if (n < 0) return;
     if (n > (int)sizeof buf - 2) n = sizeof buf - 2;
     buf[n++] = '\n';
-    if (write(link_out, buf, (size_t)n) < 0 && errno == EPIPE) link_close();
+    ssize_t w = write(link_out, buf, (size_t)n);                       // non-blocking; drop on EAGAIN
+    if (w < 0 && errno == EPIPE) link_close();
 }
 
 static void link_poll(void)

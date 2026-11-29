@@ -92,6 +92,7 @@ static int view_named(const char *v)
     if (!strcmp(v, "ascii")) return VIEW_ASCII;
     if (!strcmp(v, "pixel") || !strcmp(v, "block")) return VIEW_PIXEL;
     if (!strcmp(v, "cyber")) return VIEW_CYBER;
+    if (!strcmp(v, "cinematic")) return VIEW_CINEMATIC;
     return VIEW_NORMAL;
 }
 
@@ -523,6 +524,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--driving")) { car_easy_driving = strcmp(v, "classic") != 0; i++; }
         else if (!strcmp(a, "--steer")) { car_mouse_steer = strcmp(v, "keys") != 0; steer_set = true; i++; }
         else if (!strcmp(a, "--view")) { view_pref = !strcmp(v, "auto") ? -1 : view_named(v); render_view = view_pref < 0 ? VIEW_NORMAL : view_pref; i++; }
+        else if (!strcmp(a, "--cell")) { retro_cell = !strcmp(v, "6x9") ? 1 : 0; i++; }
         else if (!strcmp(a, "--radio")) { radio_load(v); i++; }
         else if (!strcmp(a, "--home")) { home_path = v; i++; }
         else if (!strcmp(a, "--home-bridge")) { home_bridge_path = v; i++; }

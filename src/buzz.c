@@ -68,7 +68,7 @@ float buzz_left(void)
 
 float buzz_amount(void) { return fminf(1, (alc + weed) / 6.0f); }
 
-static const char *view_names[] = { "NORMAL", "PIXEL", "ASCII", "CYBER" };
+static const char *view_names[] = { "NORMAL", "PIXEL", "ASCII", "CYBER", "CINEMATIC" };
 
 const char *view_label(void)
 {

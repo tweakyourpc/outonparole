@@ -93,10 +93,12 @@ Salty Dog and Green Leaf. But a cop who sees him driving drunk or high adds to t
 wanted level, and every few minutes his parole officer calls for a random check.
 Fail it and the ankle monitor tells the police where he is.
 
-**F6** toggles between this automatic view and a fixed normal, pixel, ASCII or
-cyber view, for anyone who just likes the look. The ASCII view puts bold glyphs
-over dimmed colour, and the cyber view (inspired by Grow Now! Games' *ASCII City*)
-draws neon outlines on black, with data streams falling through the sky.
+**F6** toggles between this automatic view and a fixed normal, pixel, ASCII,
+cyber or cinematic view, for anyone who just likes the look. The ASCII view puts bold glyphs
+over dimmed colour, the cyber view (inspired by Grow Now! Games' *ASCII City*)
+draws neon outlines on black, with data streams falling through the sky, and the
+cinematic view keeps a ~1/3-resolution colour field with glyph windows and edges
+over it. `--view cinematic` and `--cell 8x12|6x9` set the view and glyph cell size.
 
 ## The laptop
 
@@ -158,7 +160,7 @@ weather, clock, driving modes and district limits in full.
 | **N** | his phone: switch the lights and fans at home from anywhere (with [your own house](docs/smart-home.md)) |
 | **F11** | full screen, and back |
 | **F3** / **F4** / **[ ]** | weather / clock speed / shift the hour |
-| **F5** / **F6** | drone flight / view (auto, normal, pixel, ASCII, cyber) |
+| **F5** / **F6** | drone flight / view (auto, normal, pixel, ASCII, cyber, cinematic) |
 | **F7** / **F8** | mouse or key steering / easy or classic driving |
 | **F10** / **F12** | at the laptop: lean in / stand up |
 | **Esc** / **Ctrl+Q** | pause menu / quit |

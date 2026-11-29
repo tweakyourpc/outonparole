@@ -19,7 +19,7 @@ int  buzz_level(void);
 const char *buzz_label(void);  // "BUZZED", "DRUNK", "HIGH", "SUPER STONED" or ""
 float buzz_left(void);         // seconds until the level drops
 const char *view_label(void);  // for the hud: "AUTO PIXEL", or the fixed view
-void view_cycle(void);         // F6: auto, normal, pixel, ascii, cyber
+void view_cycle(void);         // F6: auto, normal, pixel, ascii, cyber, cinematic
 void buzz_tick(const Input *in, float dt);
 void buzz_input(Input *in, float dt);                   // on foot: lag and a weave
 void buzz_drive(float *steer, float *throttle, float dt); // at the wheel: lag and drift

@@ -20,7 +20,7 @@ The picker starts in **Drone** mode. Fly with **WASD** and the mouse, **Space**
 to rise, **Ctrl** to descend, and **Shift** to boost. **F5** switches between
 flight and your parked character. The view follows how sober Cash is (see
 [staying sober](../README.md#staying-sober)); **F6** switches between that and a fixed normal, pixel,
-ASCII or cyber view. The HUD stays sharp in every view. Mode and view can also be
+ASCII, cyber or cinematic view. The HUD stays sharp in every view. Mode and view can also be
 chosen before launch.
 
 **Tab** tunes local internet radio. When you press Play, the picker asks

@@ -17,9 +17,10 @@ Vector3 r_cam_right, r_cam_up;
 Vector3 r_sun_col, r_amb_col, r_fog_col;
 float r_night;
 int render_view;
+int retro_cell;
 const char *render_view_name(void)
 {
-    static const char *names[] = { "NORMAL", "PIXEL", "ASCII", "CYBER" };
+    static const char *names[] = { "NORMAL", "PIXEL", "ASCII", "CYBER", "CINEMATIC" };
     return names[render_view >= 0 && render_view < VIEW_COUNT ? render_view : 0];
 }
 
@@ -33,13 +34,13 @@ const char *render_view_name(void)
 enum { U_VP, U_MODEL, U_TINT, U_BONES, U_PAL, U_LVP, U_LDIR, U_LCOL, U_SUNDIR, U_MOONDIR, U_SUNGLOW, U_SKY,
        U_GND, U_TOP, U_HOR, U_FOG, U_FOGDEN, U_CAM, U_NIGHT, U_TIME, U_SHINFO, U_LIGHTS, U_LIGHTCOL,
        U_NLIGHTS, U_LAMPS, U_NLAMPS, U_CELLS, U_INVVP, U_SRC, U_SRC2, U_TEXEL, U_EXPO, U_BLOOM, U_GRADE,
-       U_WEATHER, U_VIEWMODE, U_STARS, U_DEPTH, U_COUNT };
+       U_WEATHER, U_VIEWMODE, U_STARS, U_DEPTH, U_CELL, U_COUNT };
 
 static const char *uname[U_COUNT] = {
     "uVP", "uModel", "uTint", "uBones", "uPal", "uLVP", "uLDir", "uLCol", "uSunDir", "uMoonDir", "uSunGlow",
     "uSky", "uGnd", "uTop", "uHor", "uFog", "uFogDen", "uCam", "uNight", "uTime", "uShInfo", "uLights",
     "uLightCol", "uNLights", "uLamps", "uNLamps", "uCells", "uInvVP", "uSrc", "uSrc2", "uTexel", "uExpo",
-    "uBloom", "uGrade", "uWeather", "uViewMode", "uStars", "uDepth",
+    "uBloom", "uGrade", "uWeather", "uViewMode", "uStars", "uDepth", "uCell",
 };
 
 typedef struct { GLuint id; GLint u[U_COUNT]; unsigned stamp; } Prog;
@@ -671,7 +672,7 @@ static const char *FS_RETRO = GLSL(
     uniform float uTime;
     uniform sampler2D uDepth;
     const float NG = 25.0;
-    const vec2 CS = vec2(8.0, 12.0);
+    uniform vec2 uCell;
     float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
     float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     vec3 cellc(vec2 cell, vec2 cs) {
@@ -708,17 +709,31 @@ static const char *FS_RETRO = GLSL(
             oCol = vec4(floor(c * 15.0 + 0.5) / 15.0, 1.0);
             return;
         }
-        vec2 grid = vUV * size / CS, cell = floor(grid), local = fract(grid);
-        vec3 c = cellc(cell, CS);
+        vec2 grid = vUV * size / uCell, cell = floor(grid), local = fract(grid);
+        vec3 c = cellc(cell, uCell);
         float l = lum(c), es;
         if (uViewMode == 2) {
             /* ASCII: every cell carries a dimmed backing of its own colour so shapes read at a glance;
                bold glyphs on top, and outline glyphs where brightness changes. */
-            float eg = edge_glyph(cell, CS, 0.24, es);
+            float eg = edge_glyph(cell, uCell, 0.24, es);
             float g = eg >= 0.0 ? eg : floor(clamp(pow(l, 0.7) * 9.99, l > 0.035 ? 1.0 : 0.0, 9.0));
             vec3 fg = clamp(c * (eg >= 0.0 ? 1.8 : 1.5) + (eg >= 0.0 ? 0.18 : 0.1), 0.0, 1.0);
             vec3 bg = c * 0.48 + 0.015;
             oCol = vec4(mix(bg, fg, glyph(g, local)), 1.0);
+            return;
+        }
+        if (uViewMode == 4) {
+            /* Cinematic: ~1/3-resolution colour field with glyph windows and edges drawn over it. */
+            vec3 base = cellc(floor(vUV * size / (uCell * 3.0)), uCell * 3.0);
+            vec3 cw = cellc(cell, uCell);
+            float lw = lum(cw), esw;
+            float eg = edge_glyph(cell, uCell, 0.18, esw);
+            float g = eg >= 0.0 ? eg : floor(clamp(pow(lw, 0.8) * 9.99, lw > 0.05 ? 1.0 : 0.0, 9.0));
+            float m = glyph(g, local);
+            vec3 col = base * 0.55;
+            col = mix(col, clamp(base * 1.3 + 0.04, 0.0, 1.0), m);                       // glyph windows
+            if (eg >= 0.0) col = mix(col, clamp(cw * 1.6 + 0.1, 0.0, 1.0), 0.9 * glyph(eg, local)); // edges
+            oCol = vec4(col, 1.0);
             return;
         }
         /* Cyber: a city made of data. As in Grow Now's ASCII City, nearby surfaces use larger,
@@ -726,14 +741,14 @@ static const char *FS_RETRO = GLSL(
            16x24 cells within 16 m, 8x12 to 220 m, 4x6 beyond. Sky is empty apart from data rain. */
         vec2 big = vec2(16.0, 24.0), bcell = floor(vUV * size / big);
         float dist = cell_dist(bcell, big);
-        vec2 cs = CS;
+        vec2 cs = uCell;
         if (dist < 16.0) cs = big;
         else {
-            dist = cell_dist(cell, CS);
+            dist = cell_dist(cell, uCell);
             if (dist > 220.0 && dist < 1e4) cs = vec2(4.0, 6.0);
         }
         grid = vUV * size / cs; cell = floor(grid); local = fract(grid);
-        if (cs.x != CS.x) { c = cellc(cell, cs); l = lum(c); dist = cell_dist(cell, cs); }
+        if (cs.x != uCell.x) { c = cellc(cell, cs); l = lum(c); dist = cell_dist(cell, cs); }
         float far = dist >= 1e4 ? 1.0 : 0.0;
         float near = (1.0 - far) * clamp(exp(-max(dist - 10.0, 0.0) / 520.0), 0.22, 1.0) * (cs.x > 8.0 ? 1.25 : 1.0);
         float lit = smoothstep(0.55, 0.85, l);
@@ -748,8 +763,8 @@ static const char *FS_RETRO = GLSL(
         vec3 bg = vec3(0.004, 0.008, 0.018) + neon * 0.07 * near * (0.4 + l);
         float m = glyph(g, local);
         /* Data rain in the sky and far haze: a third of the columns carry a falling stream. */
-        float rows = size.y / CS.y;
-        if (far > 0.5) { cell = floor(vUV * size / CS); local = fract(vUV * size / CS); }
+        float rows = size.y / uCell.y;
+        if (far > 0.5) { cell = floor(vUV * size / uCell); local = fract(vUV * size / uCell); }
         if (far > 0.5 && h21(vec2(cell.x, 7.0)) < 0.33) {
             float speed = 6.0 + 10.0 * h21(vec2(cell.x, 3.0));
             float head = rows + 20.0 - mod(uTime * speed + h21(vec2(cell.x, 9.0)) * 200.0, rows + 40.0);
@@ -1245,6 +1260,7 @@ static void post(GLuint out_fbo, const GLint *vp)
         glBindTexture(GL_TEXTURE_2D, ascii_font);
         glUniform1i(final->u[U_SRC2], 1);
         glUniform1i(final->u[U_VIEWMODE], render_view);
+        glUniform2f(final->u[U_CELL], retro_cell ? 6.0f : 8.0f, retro_cell ? 9.0f : 12.0f);
         if (render_view == VIEW_CYBER) {
             glActiveTexture(GL_TEXTURE3);
             glBindTexture(GL_TEXTURE_2D, T.dep_tex);

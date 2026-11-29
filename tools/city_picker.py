@@ -80,7 +80,7 @@ class CityPicker:
         ttk.Combobox(exploration, textvariable=self.explore, values=("Drone", "On foot"), state="readonly", width=12, font=("DejaVu Sans", -15)).pack(side="left", padx=(12, 20))
         ttk.Label(exploration, text="View").pack(side="left")
         self.view = tk.StringVar(value="Auto")
-        ttk.Combobox(exploration, textvariable=self.view, values=("Auto", "Normal", "Pixel", "ASCII", "Cyber"), state="readonly", width=10, font=("DejaVu Sans", -15)).pack(side="left", padx=(12, 20))
+        ttk.Combobox(exploration, textvariable=self.view, values=("Auto", "Normal", "Pixel", "ASCII", "Cyber", "Cinematic"), state="readonly", width=10, font=("DejaVu Sans", -15)).pack(side="left", padx=(12, 20))
         ttk.Label(exploration, text="Driving").pack(side="left")
         self.driving = tk.StringVar(value="Easy")
         ttk.Combobox(exploration, textvariable=self.driving, values=("Easy", "Classic"), state="readonly", width=10, font=("DejaVu Sans", -15)).pack(side="left", padx=12)

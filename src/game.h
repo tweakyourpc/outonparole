@@ -390,7 +390,8 @@ Vector3 camera_focus(void);
 extern bool car_easy_driving;
 extern bool car_mouse_steer;          // in a car, mouse X turns a virtual wheel (hold right mouse to look)
 bool car_mouse_steering(const Input *in);
-enum { VIEW_NORMAL, VIEW_PIXEL, VIEW_ASCII, VIEW_CYBER, VIEW_COUNT };
+enum { VIEW_NORMAL, VIEW_PIXEL, VIEW_ASCII, VIEW_CYBER, VIEW_CINEMATIC, VIEW_COUNT };
+extern int retro_cell;   // 0 = 8x12 cells, 1 = 6x9 cells
 extern int render_view;
 const char *render_view_name(void);
 

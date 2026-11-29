@@ -17,6 +17,7 @@ void tv_mix(float *dry, int frames) { (void)dry; (void)frames; }
 
 #else
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -106,11 +107,21 @@ void tv_stop(void)
 {
     bool was = running;
     running = false;
-    if (child > 0) kill(child, SIGTERM);
-    if (was) { pthread_join(v_thread, NULL); pthread_join(a_thread, NULL); }
-    if (v_fd >= 0) { close(v_fd); v_fd = -1; }
-    if (a_fd >= 0) { close(a_fd); a_fd = -1; }
-    if (child > 0) { waitpid(child, NULL, 0); child = -1; }
+    pid_t c = child;
+    child = -1;
+    if (c > 0) { kill(c, SIGTERM); kill(c, SIGKILL); }   // writer dies -> pipes close; can't block shutdown
+    /* Unblock any read() in a reader thread, join, then close (no close-while-reading), then reap.
+       Nothing here may block the game on a slow or dead stream. */
+    int vf = v_fd, af = a_fd;
+    if (was) {
+        pthread_cancel(v_thread); pthread_join(v_thread, NULL);
+        pthread_cancel(a_thread); pthread_join(a_thread, NULL);
+    }
+    if (vf >= 0) close(vf);
+    if (af >= 0) close(af);
+    v_fd = -1;
+    a_fd = -1;
+    if (c > 0) { int st; while (waitpid(c, &st, 0) < 0 && errno == EINTR) {} }
     atomic_store(&ring_w, 0);
     atomic_store(&ring_r, 0);
     atomic_store(&written, 0);

@@ -13,6 +13,8 @@
 #include <string.h>
 #include <strings.h>
 
+void light_add(Vector3 p, Vector3 rgb, float radius);   // render.c: declared before backlight() uses it
+
 #define LW 1280
 #define LH 800
 #define DOCK 40
@@ -48,6 +50,7 @@ static Rectangle tile_rect(int i)
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
 
 typedef struct {
     int x, y, width, height, border_width, depth;
@@ -616,8 +619,6 @@ static void draw_desktop(void)
     DrawText(status, 72, XH - 54, 20, (Color){ 255, 214, 140, 255 });
     DrawText("Programs close when you quit the game, so save your work.", 72, XH - 28, 18, (Color){ 170, 184, 180, 255 });
 }
-
-void light_add(Vector3 p, Vector3 rgb, float radius);
 
 void laptop_update_screen(void)
 {

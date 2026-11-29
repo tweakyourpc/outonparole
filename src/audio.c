@@ -8,6 +8,7 @@
 #include "environment.h"
 #include "cops.h"
 #include "radio.h"
+#include "tv.h"
 
 extern const unsigned char sfx_blob[];
 extern const int sfx_blob_len, sfx_rate, sfx_offsets[], sfx_clip_start[];
@@ -551,6 +552,7 @@ static void make_block(float *dry)
     memset(dry, 0, sizeof(float) * BLK * 2);
     ambience_block(dry);
     radio_mix(dry, BLK);
+    tv_mix(dry, BLK);
     voices_block(dry, wet);
     for (int i = 0; i < MAX_CARS; i++) {
         if (!idle(&eng[i].c)) { engine_block(&eng[i], m); put(&eng[i].c, m, dry); }

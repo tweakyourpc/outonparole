@@ -345,6 +345,8 @@ void render_init(void);
 void render_frame(int w, int h);   // scene + post into the current framebuffer
 void draw_mesh(Mesh m, Matrix xf, Color tint, int mat);
 void draw_char(Mesh m, Matrix xf, const Matrix *bones, const Color *pal);
+void draw_screen(const Vector3 *corners, unsigned tex, float gain);   // a textured quad, TL TR BR BL; main pass only
+void home_draw(int pass);          // home.c: the house's moving parts
 extern float day_hours;            // 0..24
 extern Vector3 sun_dir;
 

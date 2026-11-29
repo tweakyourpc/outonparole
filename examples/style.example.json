@@ -1,0 +1,10 @@
+{
+  "_help": "Wall colours and floors by room name ('*' for the rest). home.json's \"style\" may name this file, another path, or an https URL that returns this JSON, such as a published Google Apps Script web app.",
+  "exterior": "#7d9a8c",
+  "siding": "stucco",
+  "trim": "#f4f1ea",
+  "roof": "#4a4846",
+  "walls": { "Living Room": "#e3d5bd", "Bedroom": "#b9c4cf", "*": "#ece4d4" },
+  "floors": { "Kitchen": "tile", "Bathroom": "tile", "Laundry": "tile", "Bedroom": "carpet", "*": "wood" },
+  "floor_colors": { "Bedroom": "#8c8478" }
+}

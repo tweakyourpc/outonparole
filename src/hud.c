@@ -8,6 +8,7 @@
 #include "combat.h"
 #include "cops.h"
 #include "city.h"
+#include "home.h"
 #include "environment.h"
 #include "real_sky.h"
 
@@ -417,6 +418,49 @@ static void shop_panel(int w, int h, float S)
         text(p, x + pw - 20 * S, ry, 17 * S, can ? (on ? INK : DIM) : DANGER, 2);
     }
     text(price[0] ? "NEXT PREV PICK. ENTER BUYS" : "NEXT PREV PICK. ENTER TAKES", x + pw / 2, y + ph - 30 * S, 11 * S, DIM, 1);
+}
+
+/* a room's switches, the house link, the fish tank or the TV (home.c) */
+static void home_panel(int w, int h, float S)
+{
+    int sel, phone = 0;
+    const char *title, *label[8], *value[8], *hint;
+    int n = home_menu(&sel, &title, label, value, 8, &hint, &phone);
+    if (!n) return;
+    if (phone) {   // his phone: a home app in a handset at the lower right
+        float pw = 300 * S, row = 40 * S, ph = 9 * row + 110 * S;
+        float x = w - pw - 36 * S, y = h - ph - 36 * S;
+        DrawRectangleRounded((Rectangle){ x - 10 * S, y - 10 * S, pw + 20 * S, ph + 20 * S }, 0.12f, 8, (Color){ 18, 18, 22, 245 });
+        DrawRectangleRounded((Rectangle){ x, y, pw, ph }, 0.08f, 8, (Color){ 238, 241, 246, 255 });
+        DrawRectangleRounded((Rectangle){ x + pw / 2 - 30 * S, y - 4 * S, 60 * S, 10 * S }, 1, 6, (Color){ 18, 18, 22, 255 });
+        Color ink = { 24, 28, 36, 255 }, dim = { 110, 118, 130, 255 }, blue = { 3, 169, 244, 255 };
+        DrawRectangle((int)x, (int)(y + 26 * S), (int)pw, (int)(46 * S), blue);
+        text(title, x + 18 * S, y + 37 * S, 20 * S, WHITE, 0);
+        for (int i = 0; i < n; i++) {
+            float ry = y + 84 * S + i * row;
+            if (i == sel) DrawRectangleRounded((Rectangle){ x + 8 * S, ry - 6 * S, pw - 16 * S, row - 4 * S }, 0.3f, 6, (Color){ 3, 169, 244, 45 });
+            text(label[i], x + 20 * S, ry, 15 * S, ink, 0);
+            bool on = (strstr(value[i], "ON") && !strstr(value[i], "OFF")) || !strcmp(value[i], "SYNCED") ||
+                      !strcmp(value[i], "LOW") || !strcmp(value[i], "MEDIUM") || !strcmp(value[i], "HIGH") || !strcmp(value[i], "PLAYING");
+            text(value[i], x + pw - 20 * S, ry, 15 * S, !strcmp(value[i], "OFFLINE") ? DANGER : on ? blue : dim, 2);
+        }
+        text(hint, x + pw / 2, y + ph - 26 * S, 10 * S, dim, 1);
+        return;
+    }
+    float pw = 420 * S, row = 36 * S, ph = (n + 2) * row + 20 * S;
+    float x = w - pw - 40 * S, y = h * 0.5f - ph / 2;
+    DrawRectangle((int)x, (int)y, (int)pw, (int)ph, (Color){ 6, 8, 12, 215 });
+    DrawRectangle((int)x, (int)y, (int)(3 * S), (int)ph, ACCENT);
+    text(title, x + 18 * S, y + 14 * S, 20 * S, INK, 0);
+    for (int i = 0; i < n; i++) {
+        float ry = y + 10 * S + (i + 1) * row + 8 * S;
+        bool on = i == sel;
+        if (on) DrawRectangle((int)(x + 8 * S), (int)(ry - 6 * S), (int)(pw - 16 * S), (int)(row - 4 * S), (Color){ 255, 153, 51, 50 });
+        text(label[i], x + 22 * S, ry, 16 * S, on ? INK : DIM, 0);
+        Color vc = !strcmp(value[i], "ON") || !strcmp(value[i], "PLAYING") ? ACCENT : !strcmp(value[i], "OFFLINE") ? DANGER : on ? INK : DIM;
+        text(value[i], x + pw - 20 * S, ry, 16 * S, vc, 2);
+    }
+    text(hint, x + pw / 2, y + ph - 30 * S, 11 * S, DIM, 1);
 }
 
 static void real_city_badge(float S)
@@ -1053,6 +1097,7 @@ void hud_draw(int w, int h)
         beacons(w, h, S);
         objective_line(w, h, S);
         shop_panel(w, h, S);
+        home_panel(w, h, S);
         district_banner(w, h, S);
         crosshair(w, h, S);
         speedo(w, h, S);

@@ -14,6 +14,7 @@
   <a href="#any-city-on-earth">Cities</a> ·
   <a href="#staying-sober">Staying sober</a> ·
   <a href="#the-laptop">The laptop</a> ·
+  <a href="#your-own-house">Your own house</a> ·
   <a href="#the-promo">Promo</a> ·
   <a href="#build">Build</a> ·
   <a href="#credits">Credits</a>
@@ -107,6 +108,15 @@ AppImage in `~/Applications`) on the in-game screen, with your mouse and keyboar
 passed through. Files they save are real files, in `~/Documents/Out on Parole`.
 This needs Linux with Xvfb.
 
+## Your own house
+
+Describe your own home in a private file and Cash lives there instead: your rooms,
+furniture, yard and pets (from a list or a Google Sheet), with a working switch for every light and ceiling fan. Link the
+switches to Home Assistant, and the game's house and your real one switch each other. The
+living-room TV plays your Jellyfin library. Your house, keys and devices stay in
+`~/.config/outonparole`, never in the game or this repository. See
+[docs/smart-home.md](docs/smart-home.md).
+
 ## The promo
 
 <a href="https://www.youtube.com/watch?v=WmqnmewPjt8">
@@ -138,13 +148,15 @@ weather, clock, driving modes and district limits in full.
 |---|---|
 | **WASD** | walk / drive |
 | **Mouse** | look, aim; in a car it steers (hold right button to look) |
-| **F** | get in or out, steal a farm machine, mount an animal, use the laptop, buy at a counter |
+| **F** | get in or out, steal a farm machine, mount an animal, use the laptop, buy at a counter, sit on the sofa |
 | **LMB** / **R** | shoot / reload |
 | **Q** / **E** | weapons, or pick at a counter |
 | **Shift** / **Space** / **C** | sprint (gallop) / jump or handbrake / crouch |
 | **H** / **L** | horn / headlights on or off (automatic at night until you use it) |
 | **M** / **V** | map / camera |
 | **Tab** | local radio |
+| **N** | his phone: switch the lights and fans at home from anywhere (with [your own house](docs/smart-home.md)) |
+| **F11** | full screen, and back |
 | **F3** / **F4** / **[ ]** | weather / clock speed / shift the hour |
 | **F5** / **F6** | drone flight / view (auto, normal, pixel, ASCII, cyber) |
 | **F7** / **F8** | mouse or key steering / easy or classic driving |

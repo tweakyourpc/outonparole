@@ -1,0 +1,13 @@
+key,value,what it does
+name,Example ranch,the house's name
+exterior,#7d9a8c,outside walls: a colour word or #hex
+trim,#f4f1ea,window and door trim
+roof,#4a4846,roof shingles
+siding,stucco,"stucco, wood, brick, plain or panel"
+lawn,#6f8f4e,grass on the lot
+fence_color,tan,the privacy fence
+tv_size,55,TV size in inches
+fish,6,mollies in the tank (1 to 8)
+sync_on_start,false,turn on the house link at start (true or false)
+jellyfin_mirror_device,,the Jellyfin client the in-game TV follows while synced
+jellyfin_play_on_real_tv,false,also start what you pick in the game on that TV

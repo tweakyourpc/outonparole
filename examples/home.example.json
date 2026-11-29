@@ -1,0 +1,81 @@
+{
+  "_help": "Copy to ~/.config/outonparole/home.json and make it yours. Feet, x runs east, y runs south; the front (largest y) faces the street. Put a Home Assistant entity on any device to link it, or leave it out for a virtual switch. See docs/smart-home.md.",
+  "name": "Example ranch",
+  "units": "ft",
+  "style": "style.json",
+  "control": "",
+  "lot": { "width": 70, "depth": 130, "setback": 25 },
+  "laptop_room": "Office",
+  "cabinet_room": "Office",
+  "front_door_room": "Living Room",
+  "sync_on_start": false,
+  "pets": [
+    { "name": "Biscuit", "kind": "dog", "color": "golden", "patch": "cream", "weight_lb": 45 },
+    { "name": "Mittens", "kind": "cat", "color": "gray", "patch": "white", "weight_lb": 9 }
+  ],
+  "jellyfin": { "mirror_device": "", "play_on_real_tv": false, "types": "Movie" },
+
+  "rooms": [
+    { "name": "Living Room", "x": 0,  "y": 12, "w": 20, "d": 16,
+      "windows": [ { "side": "S", "width": 6, "at": 0.3, "blinds": true } ] },
+    { "name": "Kitchen",     "x": 0,  "y": 0,  "w": 20, "d": 12 },
+    { "name": "Hallway",     "x": 20, "y": 10, "w": 4,  "d": 18 },
+    { "name": "Bedroom",     "x": 24, "y": 0,  "w": 14, "d": 14 },
+    { "name": "Bathroom",    "x": 24, "y": 14, "w": 14, "d": 6 },
+    { "name": "Office",      "x": 24, "y": 20, "w": 14, "d": 8 },
+    { "name": "Laundry",     "x": 20, "y": 0,  "w": 4,  "d": 10, "windows": false }
+  ],
+
+  "doors": [
+    { "rooms": ["Living Room", "Kitchen"], "kind": "arch", "width": 8 },
+    { "rooms": ["Living Room", "Hallway"], "kind": "arch", "width": 3.2, "at": 0.15 },
+    ["Hallway", "Bedroom"],
+    ["Hallway", "Bathroom"],
+    ["Hallway", "Office"],
+    ["Kitchen", "Laundry"],
+    { "room": "Living Room", "side": "S", "at": 0.75, "name": "Front door" },
+    { "room": "Kitchen", "side": "N", "kind": "french", "at": 0.78, "name": "Back doors" }
+  ],
+
+  "furniture": [
+    { "kind": "sofa", "x": 2, "y": 18, "facing": "E", "w": 3, "d": 7 },
+    { "kind": "tv_stand", "x": 17.5, "y": 18, "w": 1.5, "d": 6 },
+    { "kind": "counter", "x": 0.1, "y": 0.1, "w": 2.4, "d": 2.1, "facing": "S" },
+    { "kind": "sink", "x": 2.5, "y": 0.1, "w": 2.6, "d": 2.1, "facing": "S" },
+    { "kind": "counter", "x": 5.1, "y": 0.1, "w": 2.1, "d": 2.1, "facing": "S" },
+    { "kind": "fridge", "x": 7.3, "y": 0.1, "facing": "S" },
+    { "kind": "table", "x": 6, "y": 5, "w": 6, "d": 3.5 },
+    { "kind": "bed", "x": 31, "y": 4, "w": 7, "d": 5, "facing": "W" },
+    { "kind": "toilet", "x": 30.5, "y": 17.5, "facing": "N" },
+    { "kind": "tub", "x": 33, "y": 14.1, "w": 5, "d": 2.5 },
+    { "kind": "washer", "x": 20.8, "y": 0.1, "facing": "S" }
+  ],
+
+  "devices": [
+    { "kind": "light", "room": "Living Room", "name": "Living room light", "entity": "" },
+    { "kind": "fan", "room": "Living Room", "name": "Ceiling fan" },
+    { "kind": "lamp", "room": "Living Room", "name": "Reading lamp", "style": "floor", "at": [2.5, 26.5] },
+    { "kind": "tv", "room": "Living Room", "name": "TV", "facing": "W", "size": 55, "at": [19.6, 21] },
+    { "kind": "light", "room": "Kitchen", "name": "Kitchen light", "style": "pendant", "at": [9, 6.7] },
+    { "kind": "fishtank", "room": "Kitchen", "name": "Fish tank light", "at": [18.8, 8], "facing": "W" },
+    { "kind": "light", "room": "Hallway", "name": "Hall light" },
+    { "kind": "light", "room": "Bedroom", "name": "Bedroom light" },
+    { "kind": "lamp", "room": "Bedroom", "name": "Bedside lamp", "at": [37, 3] },
+    { "kind": "light", "room": "Bathroom", "name": "Bathroom light" },
+    { "kind": "light", "room": "Office", "name": "Office light" },
+    { "kind": "light", "room": "Laundry", "name": "Laundry light", "style": "tube" },
+    { "kind": "lamp", "room": "Kitchen", "name": "Porch light", "style": "porch", "facing": "N", "at": [7, -0.4] }
+  ],
+
+  "yard": {
+    "fence": { "color": "#c9ad85", "height": 6, "gates": ["W", "E"] },
+    "items": [
+      { "kind": "driveway", "x": -14, "y": 28, "w": 12, "d": 25 },
+      { "kind": "walk", "x": 13.5, "y": 28, "w": 3.5, "d": 25 },
+      { "kind": "patio", "x": 2, "y": -12, "w": 16, "d": 12 },
+      { "kind": "tree", "x": 30, "y": -40, "height": 35 },
+      { "kind": "garden", "x": -10, "y": -70, "w": 20, "d": 12 },
+      { "kind": "shed", "x": 40, "y": -72, "w": 8, "d": 8, "door": "S" }
+    ]
+  }
+}

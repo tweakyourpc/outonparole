@@ -1,6 +1,7 @@
 #include "city.h"
 #include "osm_city.h"
 #include "real_sky.h"
+#include "home.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -3221,6 +3222,9 @@ static void country_fence(Rect r, Mat post, Mat rail, float gate_x)
     fence_run(r.x0, r.z1, r.x0, r.z0, 1e9f, 0, post, rail);
 }
 
+static Rect home_lot_rect;   // the player's lot while the town around it is built (home_world)
+static bool home_lot_set;
+
 static void country_gable(float x0, float x1, float z0, float z1, float y, float h, Mat m)
 {
     float mid = (x0 + x1) * 0.5f;
@@ -3239,6 +3243,8 @@ static void country_house(float x, float z, float w, float d, float h, int style
     Mat door = M(L_DOOR, 0x5a4434);
     Mat brick = M(L_BRICK, 0x9a5a48);
     float x0 = x - w * 0.5f, x1 = x + w * 0.5f, z0 = z - d * 0.5f, z1 = z + d * 0.5f;
+    if (home_lot_set && x1 + 2.5f > home_lot_rect.x0 && x0 - 2.5f < home_lot_rect.x1 && z1 + 2.5f > home_lot_rect.z0 && z0 - 2.5f < home_lot_rect.z1)
+        return;
     solid(x0, 0, z0, x1, h, z1, wall, roof);
     country_gable(x0 - 0.5f, x1 + 0.5f, z0 - 0.5f, z1 + 0.5f, h, w * 0.30f, roof);
     int front = flip ? 0 : 1;
@@ -3416,6 +3422,9 @@ Vector3 home_cabinet;
 Vector3 store_doors[8];
 int nstore_doors;
 
+static void cabinet_at(float wx, float cz, float y);
+static void desk_at(float dx, float dz, float y);
+
 static void country_home(float x0, float z0)
 {
     float x1 = x0 + 10, z1 = z0 + 8, h = 3.0f, t = 0.2f, y = SWY, door = x0 + 5;
@@ -3423,7 +3432,6 @@ static void country_home(float x0, float z0)
     Mat in = mf(M(L_PLAIN, 0xeee4d2), F_INTER, 0), wood = mf(M(L_PANEL, 0xa8784c), F_INTER, 0);
     Mat dark = mf(M(L_PLAIN, 0x3a3430), F_INTER, 0), desk = mf(M(L_WOOD, 0x8a6040), F_INTER, 0);
     Mat cloth = mf(M(L_PLAIN, 0x4a6a8a), F_INTER, 0), rug = mf(M(L_PLAIN, 0x8a4038), F_INTER, 0);
-    Mat lid = mf(M(L_PLAIN, 0x2a2c30), F_INTER, 0), glow = mf(M(L_PLAIN, 0x30486a), F_INTER, 0);
     solid(x0, 0, z0, x1, h, z0 + t, wall, wall);                       // back
     solid(x0, 0, z0, x0 + t, h, z1, wall, wall);                       // sides
     solid(x1 - t, 0, z0, x1, h, z1, wall, wall);
@@ -3447,22 +3455,34 @@ static void country_home(float x0, float z0)
     for (int k = 0; k < 4; k++)
         sbox(x0 + 0.62f, y + 0.25f + k * 0.45f, z0 + 4.6f, x0 + 0.64f, y + 0.55f + k * 0.45f, z0 + 6.4f, k & 1 ? cloth : rug, dark);
     solid(x1 - 2.2f, y, z0 + 0.3f, x1 - 0.25f, y + 0.5f, z0 + 2.4f, cloth, cloth);
-    /* his late uncle's liquor cabinet by the door, bottles and a tin on top */
-    solid(x0 + 0.25f, y, z0 + 6.8f, x0 + 0.75f, y + 0.95f, z0 + 7.55f, desk, desk);
-    sbox(x0 + 0.74f, y + 0.12f, z0 + 6.88f, x0 + 0.76f, y + 0.85f, z0 + 7.16f, dark, dark);
-    sbox(x0 + 0.74f, y + 0.12f, z0 + 7.19f, x0 + 0.76f, y + 0.85f, z0 + 7.47f, dark, dark);
+    cabinet_at(x0 + t, z0 + 7.15f, y);
+    desk_at(x0 + 2.2f, z0 + t, y);
+}
+
+/* his late uncle's liquor cabinet against a west wall (inner face at wx), bottles and a tin on top */
+static void cabinet_at(float wx, float cz, float y)
+{
+    Mat desk = mf(M(L_WOOD, 0x8a6040), F_INTER, 0), dark = mf(M(L_PLAIN, 0x3a3430), F_INTER, 0);
+    solid(wx + 0.05f, y, cz - 0.35f, wx + 0.55f, y + 0.95f, cz + 0.4f, desk, desk);
+    sbox(wx + 0.54f, y + 0.12f, cz - 0.27f, wx + 0.56f, y + 0.85f, cz + 0.01f, dark, dark);
+    sbox(wx + 0.54f, y + 0.12f, cz + 0.04f, wx + 0.56f, y + 0.85f, cz + 0.32f, dark, dark);
     static const uint32_t glass[4] = { 0x8a5418, 0x2e6a3a, 0xb8c8c4, 0x6a2418 };
     for (int k = 0; k < 4; k++) {
-        float bx = x0 + 0.4f + (k & 1) * 0.16f, bz = z0 + 6.95f + k * 0.13f, bh = 0.24f + (k % 3) * 0.05f;
+        float bx = wx + 0.2f + (k & 1) * 0.16f, bz = cz - 0.2f + k * 0.13f, bh = 0.24f + (k % 3) * 0.05f;
         Mat g = mf(M(L_PLAIN, glass[k]), F_INTER, 0);
         sbox(bx - 0.035f, y + 0.95f, bz - 0.035f, bx + 0.035f, y + 0.95f + bh, bz + 0.035f, g, g);
         sbox(bx - 0.012f, y + 0.95f + bh, bz - 0.012f, bx + 0.012f, y + 1.04f + bh, bz + 0.012f, g, g);
     }
     Mat tin = mf(M(L_PLAIN, 0x3a6a4a), F_INTER, 0);
-    sbox(x0 + 0.33f, y + 0.95f, z0 + 7.36f, x0 + 0.47f, y + 1.03f, z0 + 7.5f, tin, tin);
-    home_cabinet = V3(x0 + 1.25f, y, z0 + 7.15f);
-    /* desk in the back-left corner, laptop on it, chair facing the back wall */
-    float dx = x0 + 2.2f, dz = z0 + t;
+    sbox(wx + 0.13f, y + 0.95f, cz + 0.21f, wx + 0.27f, y + 1.03f, cz + 0.35f, tin, tin);
+    home_cabinet = V3(wx + 1.05f, y, cz);
+}
+
+/* desk against a north wall (inner face at dz), laptop on it, chair facing the wall */
+static void desk_at(float dx, float dz, float y)
+{
+    Mat dark = mf(M(L_PLAIN, 0x3a3430), F_INTER, 0), desk = mf(M(L_WOOD, 0x8a6040), F_INTER, 0);
+    Mat glow = mf(M(L_PLAIN, 0x30486a), F_INTER, 0);
     solid(dx - 0.8f, y + 0.72f, dz, dx + 0.8f, y + 0.76f, dz + 0.75f, desk, desk);
     for (int k = 0; k < 4; k++) {
         float lx = dx + ((k & 1) ? 0.74f : -0.8f), lz = dz + ((k & 2) ? 0.69f : 0);
@@ -3507,9 +3527,106 @@ static void country_home(float x0, float z0)
     office_ready = true;
 }
 
+/* The player's own house from the private home file (home.c): its lot replaces the stock
+   farmhouse and its neighbour on the starting road. Coordinates in the file are metres
+   from the lot's street-side west corner, x east, z south. */
+static void gable_x(float x0, float x1, float z0, float z1, float y, float h, Mat m)
+{
+    float mid = (z0 + z1) * 0.5f;
+    Vector3 up = V3(0, 1, 0);
+    quad_pn(GEO_SOLID, V3(x0, y, z0), V3(x1, y, z0), V3(x1, y + h, mid), V3(x0, y + h, mid),
+            Vector3Normalize(V3(0, mid - z0, h)), 0, 0, (x1 - x0) / layer_size[m.layer], (mid - z0) / layer_size[m.layer], m);
+    quad_pn(GEO_SOLID, V3(x1, y, z1), V3(x0, y, z1), V3(x0, y + h, mid), V3(x1, y + h, mid),
+            Vector3Normalize(V3(0, z1 - mid, h)), 0, 0, (x1 - x0) / layer_size[m.layer], (z1 - mid) / layer_size[m.layer], m);
+    // gable ends: triangles
+    quad_pn(GEO_SOLID, V3(x0, y, z0), V3(x0, y, z1), V3(x0, y + h, mid), V3(x0, y + h, mid), V3(-1, 0, 0), 0, 0, 1, 1, m);
+    quad_pn(GEO_SOLID, V3(x1, y, z1), V3(x1, y, z0), V3(x1, y + h, mid), V3(x1, y + h, mid), V3(1, 0, 0), 0, 0, 1, 1, m);
+    (void)up;
+}
+
+/* a broad-leaved shade tree: a stout trunk, two limbs, and a wide crown of greens */
+static void home_oak(float x, float z, float h)
+{
+    Mat bark = M(L_BARK, 0x5a4434);
+    static const uint32_t greens[3] = { 0x4a6c34, 0x55783a, 0x3f5e2e };
+    tube(GEO_SOLID, V3(x, 0, z), V3(x, h * 0.42f, z), h * 0.035f, h * 0.025f, 9, bark, 1, 3);
+    tube(GEO_SOLID, V3(x, h * 0.38f, z), V3(x + h * 0.16f, h * 0.6f, z + h * 0.05f), h * 0.018f, h * 0.012f, 7, bark, 1, 2);
+    tube(GEO_SOLID, V3(x, h * 0.4f, z), V3(x - h * 0.12f, h * 0.62f, z - h * 0.1f), h * 0.018f, h * 0.012f, 7, bark, 1, 2);
+    cyl(GEO_SOLID, x, h * 0.5f, z, h * 0.86f, h * 0.36f, 14, M(L_PLAIN, greens[0]), M(L_PLAIN, greens[1]));
+    for (int k = 0; k < 5; k++) {
+        float a = k * 1.2566f + 0.4f, d = h * 0.2f, r = h * (0.17f + 0.03f * (k % 2));
+        Mat g = M(L_PLAIN, greens[k % 3]);
+        cyl(GEO_SOLID, x + cosf(a) * d, h * (0.52f + 0.05f * (k % 3)), z + sinf(a) * d, h * (0.8f + 0.08f * (k % 2)), r, 11, g, g);
+    }
+    cyl(GEO_SOLID, x, h * 0.86f, z, h * 0.98f, h * 0.22f, 12, M(L_PLAIN, greens[1]), M(L_PLAIN, greens[2]));
+    add_box(x - h * 0.035f, 0, z - h * 0.035f, x + h * 0.035f, h * 0.42f, z + h * 0.035f);
+}
+
+static void home_world(Rect r)
+{
+    Vector2 lot = home_lot();
+    float ox = r.x0 + 133.5f - lot.x * 0.5f, oz = r.z1;
+    home_place(V3(ox, 0, oz));
+    const HomePrim *p;
+    int n = home_prims(&p);
+    Mat glass = M(L_PLAIN, 0x9fb2c0);
+    for (int i = 0; i < n; i++, p++) {
+        Mat m = M(p->layer, p->rgb);
+        if (p->inside) m = mf(m, F_INTER, 64);   // seed 64: a room of the house, lit by its own lights (render.c)
+        const float *v = p->v;
+        switch (p->op) {
+        case 'S': solid(ox + v[0], v[1], oz + v[2], ox + v[3], v[4], oz + v[5], m, m); break;
+        case 'B': sbox(ox + v[0], v[1], oz + v[2], ox + v[3], v[4], oz + v[5], m, m); break;
+        case 'C': add_box(ox + v[0], v[1], oz + v[2], ox + v[3], v[4], oz + v[5]); break;
+        case 'Q': hq(GEO_GROUND, ox + v[0], oz + v[1], ox + v[2], oz + v[3], v[4], m); break;
+        case 'F': {
+            bool h = p->side < 2;
+            vfm(p->part == 'S' ? GEO_SOLID : GEO_GROUND, p->side, v[0] + (h ? ox : oz), v[1] + (h ? ox : oz), v[2] + (h ? oz : ox), v[3], v[4], m);
+            break;
+        }
+        case 'W': {
+            bool h = p->side < 2;
+            vf(GEO_GLASS, p->side, v[0] + (h ? ox : oz), v[1] + (h ? ox : oz), v[2] + (h ? oz : ox), v[3], v[4], glass, 0, 1, 0, 1);
+            break;
+        }
+        case 'G':
+            if (v[5] < 0.01f) break;
+            if (p->axis) gable_x(ox + v[0], ox + v[1], oz + v[2], oz + v[3], v[4], v[5], m);
+            else country_gable(ox + v[0], ox + v[1], oz + v[2], oz + v[3], v[4], v[5], m);
+            break;
+        case 'T':
+            if (p->axis == 1) home_oak(ox + v[0], oz + v[1], v[2]);
+            else {
+                country_tree(ox + v[0], oz + v[1], v[2]);
+                add_box(ox + v[0] - 0.3f, 0, oz + v[1] - 0.3f, ox + v[0] + 0.3f, v[2] * 0.6f, oz + v[1] + 0.3f);
+            }
+            break;
+        case 'X': {   // lap siding: the corners go up the wall first, so the panel texture's seams run along it
+            bool hz = p->side < 2;
+            float a0 = v[0] + (hz ? ox : oz), a1 = v[1] + (hz ? ox : oz), c = v[2] + (hz ? oz : ox), y0 = v[3], y1 = v[4];
+            Vector3 n = hz ? V3(0, 0, p->side == 1 ? 1.0f : -1.0f) : V3(p->side == 3 ? 1.0f : -1.0f, 0, 0);
+            Vector3 q0 = hz ? V3(a0, y0, c) : V3(c, y0, a0), q1 = hz ? V3(a0, y1, c) : V3(c, y1, a0);
+            Vector3 q2 = hz ? V3(a1, y1, c) : V3(c, y1, a1), q3 = hz ? V3(a1, y0, c) : V3(c, y0, a1);
+            quad_pn(GEO_SOLID, q0, q1, q2, q3, n, y0 / 0.36f, a0 / 7.3f, y1 / 0.36f, a1 / 7.3f, M(L_PANEL, p->rgb));   // 7 in courses
+            break;
+        }
+        }
+    }
+    float q[4];
+    if (home_param("cabinet", q, 2)) cabinet_at(ox + q[0], oz + q[1], 0.13f);
+    if (home_param("desk", q, 2)) desk_at(ox + q[0], oz + q[1], 0.13f);
+    if (home_param("park", q, 3)) country_add_parking(ox + q[0], oz + q[1], q[2], 0);
+}
+
 static void country_town_core(int i, int j, int idx)
 {
     Rect r = block_rect(i, j);
+    if (i == 5 && j == 5 && home_active()) {
+        Vector2 lot = home_lot();
+        float ox = r.x0 + 133.5f - lot.x * 0.5f;
+        home_lot_rect = rect(ox - 1, r.z1 - lot.y - 1, ox + lot.x + 1, r.z1 + 1);
+        home_lot_set = true;
+    }
     float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
     float w = r.x1 - r.x0, d = r.z1 - r.z0;
     Mat gravel = M(L_GRAVEL, 0xb3a68e), grass = M(L_GRASS, 0x78945a);
@@ -3536,7 +3653,11 @@ static void country_town_core(int i, int j, int idx)
         add_lamp(V3(cx + ((k & 1) ? 18 : -18), 5.6f, cz + ((k & 2) ? 18 : -18)));
     bench(cx - 10, cz + 12, true);
     bench(cx + 10, cz + 12, true);
-    if (i == 5 && j == 5) country_home(r.x0 + 127.5f, r.z1 - 21.4f);
+    if (i == 5 && j == 5) {
+        if (home_active()) home_world(r);
+        else country_home(r.x0 + 127.5f, r.z1 - 21.4f);
+    }
+    home_lot_set = false;
     country_add_parking(cx + 9, cz - 14, 0, 0);
     country_add_parking(cx + 9, cz - 4, 0, 0);
     country_add_parking(cx + 9, cz + 6, 0, 0);

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ped.h"
+#include "home.h"
 #include "buzz.h"
 
 Ped peds[MAX_PEDS];
@@ -635,6 +636,28 @@ static void player_tick(const Input *in0, float dt)
         } else {
             p->pos = (Vector3){ office_seat.x, office_seat.y - SEAT_DROP, office_seat.z };
             p->yaw = office_yaw;
+            p->vel = (Vector3){ 0 };
+            p->state = PS_IDLE;
+            v->grounded = true;
+            v->speed = 0;
+            anim_to(PLAYER, A_DRIVE, 0);
+            v->rate = 0.35f;
+            return;
+        }
+    }
+    Vector3 hs;
+    float hy;
+    if (home_seated(&hs, &hy)) {            // on the sofa: Space or walking gets him up
+        if (p->state != PS_IDLE && p->state != PS_WALK) home_stand();
+        else if ((in->hit & BTN_JUMP) || fabsf(in->my) > 0.5f || fabsf(in->mx) > 0.5f) {
+            home_stand();
+            p->pos = Vector3Add(hs, (Vector3){ sinf(hy) * 0.75f, 0, cosf(hy) * 0.75f });
+            p->pos.y = ground_y(p->pos.x, p->pos.z);
+            world_push(&p->pos, 0.32f, 1.75f);
+            v->exit_cd = 0.4f;
+        } else {
+            p->pos = (Vector3){ hs.x, hs.y - SEAT_DROP, hs.z };
+            p->yaw = hy;
             p->vel = (Vector3){ 0 };
             p->state = PS_IDLE;
             v->grounded = true;

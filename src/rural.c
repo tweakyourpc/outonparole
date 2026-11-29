@@ -1,4 +1,5 @@
 #include "rural.h"
+#include "boxmesh.h"
 extern float cam_yaw;
 #include <math.h>
 #include <stdio.h>
@@ -9,10 +10,6 @@ extern float cam_yaw;
 #define MAX_TRACTORS 40
 #define MAX_COMBINES 12
 #define MAX_CORN 48000
-
-typedef struct { float cx, cy, cz, hx, hy, hz, yaw, roll; unsigned char r, g, b, a; } BoxDef;
-
-typedef struct { BoxDef b[1024]; int n; } BoxList;
 
 typedef enum { AN_COW, AN_HORSE, AN_SHEEP } AnimalKind;
 typedef enum { AS_GRAZE, AS_WALK, AS_FLEE } AnimalState;
@@ -89,7 +86,7 @@ static void seg(BoxList *l, float x0, float y0, float z0, float x1, float y1, fl
         len * 0.5f, t * 0.5f, w * 0.5f, yaw, roll, r, g, b);
 }
 
-static Mesh box_mesh(const BoxDef *b, int n)
+Mesh box_mesh(const BoxDef *b, int n)
 {
     Mesh m = { 0 };
     m.vertexCount = n * 24;

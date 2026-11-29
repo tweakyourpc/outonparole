@@ -4,6 +4,7 @@
 #include "environment.h"
 #include "real_sky.h"
 #include "radio.h"
+#include "home.h"
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,9 +36,7 @@ float frand(float a, float b) { return a + (b - a) * (rnd() >> 8) * (1.0f / 1677
 // scripted input: "<seconds> <cmd> [args]" per line, for tests and footage
 typedef struct {
     float t; char cmd[16]; char arg[48]; float x, y, v[7];
-#ifdef COPS_TEST
-    char rest[112];   // everything after the command, for trailer cues with paths
-#endif
+    char rest[112];   // everything after the command, for cues with paths or names
 } Cue;
 static Cue *cues;
 static int ncues, next_cue;
@@ -54,6 +53,7 @@ static uint16_t btn_bit(const char *name)
     if (!strcmp(name, "view")) return BTN_CLOCK | BTN_RELOAD;
     if (!strcmp(name, "assist")) return BTN_CLOCK | BTN_HORN;
     if (!strcmp(name, "headlights")) return BTN_CLOCK | BTN_CROUCH;
+    if (!strcmp(name, "phone")) return BTN_CLOCK | BTN_JUMP;
     for (int i = 0; i < 16; i++)
         if (!strcmp(name, btn_names[i])) return 1 << i;
     fprintf(stderr, "script: unknown button %s\n", name);
@@ -72,14 +72,13 @@ static void load_script(const char *path)
         sscanf(line, "%*f %*s %47s", c.arg);
         sscanf(line, "%*f %*s %f %f", &c.x, &c.y);
         sscanf(line, "%*f %*s %f %f %f %f %f %f %f", &c.v[0], &c.v[1], &c.v[2], &c.v[3], &c.v[4], &c.v[5], &c.v[6]);
-#ifdef COPS_TEST
         sscanf(line, "%*f %*s %111[^\n]", c.rest);
-#endif
         cues[ncues++] = c;
     }
     fclose(f);
 }
 
+static void fullscreen_toggle(void);
 static const char *shot_dir = "runs";
 static int shot_w, shot_h;
 static bool want_shot;
@@ -189,6 +188,8 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "laptop")) laptop_launch(c->arg);
         else if (!strcmp(c->cmd, "view")) render_view = view_pref = !strcmp(c->arg, "auto") ? -1 : view_named(c->arg);
         else if (!strcmp(c->cmd, "sober")) buzz_pass(c->x);
+        else if (!strcmp(c->cmd, "home")) home_script(c->rest);
+        else if (!strcmp(c->cmd, "fullscreen")) fullscreen_toggle();
         else if (!strcmp(c->cmd, "drink")) buzz_take(!strcmp(c->arg, "whiskey") ? DOSE_WHISKEY : !strcmp(c->arg, "joint") ? DOSE_JOINT :
                                                      !strcmp(c->arg, "edible") ? DOSE_EDIBLE : DOSE_BEER);
         else if (!strcmp(c->cmd, "quit")) { quit_requested = true; exit_code = EXIT_QUIT_APP; return false; }
@@ -240,6 +241,7 @@ static Input read_input(void)
     if (IsKeyDown(KEY_F8)) h |= BTN_CLOCK | BTN_HORN;
     if (IsKeyDown(KEY_F7)) h |= BTN_CLOCK | BTN_SPRINT;
     if (IsKeyDown(KEY_L)) h |= BTN_CLOCK | BTN_CROUCH;   // headlights: a free CLOCK combination keeps replays' 16 bits
+    if (IsKeyDown(KEY_N)) h |= BTN_CLOCK | BTN_JUMP;     // his phone
     if (IsKeyDown(KEY_F3)) h |= BTN_WEATHER;
     if (IsKeyDown(KEY_F4)) h |= BTN_CLOCK;
     if (IsKeyDown(KEY_LEFT_BRACKET)) h |= BTN_CLOCK | BTN_PREV;
@@ -287,6 +289,32 @@ static Input read_input(void)
     return in;
 }
 
+/* F11: fill the monitor with an undecorated window, and put the old window back on the second press.
+   raylib's ToggleBorderlessWindowed goes through a monitor mode change that some desktops (GNOME on
+   XWayland) never undo, which left the game stuck full screen. */
+static void fullscreen_toggle(void)
+{
+    static bool full;
+    static Vector2 at;
+    static int ww, wh;
+    if (!full) {
+        at = GetWindowPosition();
+        ww = GetScreenWidth();
+        wh = GetScreenHeight();
+        int m = GetCurrentMonitor();
+        Vector2 mp = GetMonitorPosition(m);
+        SetWindowState(FLAG_WINDOW_UNDECORATED);
+        SetWindowPosition((int)mp.x, (int)mp.y);
+        SetWindowSize(GetMonitorWidth(m), GetMonitorHeight(m));
+    } else {
+        ClearWindowState(FLAG_WINDOW_UNDECORATED);
+        SetWindowSize(ww, wh);
+        SetWindowPosition((int)at.x, (int)at.y);
+    }
+    full = !full;
+    fprintf(stderr, "window: %s %dx%d\n", full ? "full" : "windowed", GetScreenWidth(), GetScreenHeight());
+}
+
 void respawn(Vector3 at)
 {
     Ped *p = &peds[PLAYER];
@@ -323,14 +351,15 @@ static void tick(const Input *in)
             hud_msg(car_mouse_steer ? "Mouse steering on. Hold right mouse to look around" : "Mouse steering off. A/D steer, mouse looks", 3);
         }
         else if (in->held & BTN_CROUCH) car_headlights_toggle();
+        else if (in->held & BTN_JUMP) home_phone_toggle();
         else if (in->held & BTN_PREV) env_shift_hours(-1);
         else if (in->held & BTN_NEXT) env_shift_hours(1);
         else env_cycle_clock();
     }
     /* Bracket keys reuse clock+weapon bits, preserving existing 20-byte replays. */
     if (in->held & BTN_CLOCK) {
-        controls.held &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH);
-        controls.hit &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH);
+        controls.held &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH | BTN_JUMP);
+        controls.hit &= ~(BTN_PREV | BTN_NEXT | BTN_CAM | BTN_RELOAD | BTN_HORN | BTN_SPRINT | BTN_CROUCH | BTN_JUMP);
     }
     in = &controls;
     if (mode == MODE_PAUSE) {
@@ -349,6 +378,11 @@ static void tick(const Input *in)
             controls.held &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
         }
         if (mode == MODE_PLAY) buzz_input(&controls, DT);
+        home_tick(&controls, DT);
+        if (home_panel_open) {   // a switch panel takes ENTER and NEXT/PREV
+            controls.hit &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
+            controls.held &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
+        }
     }
     Input parked = { .held = peds[PLAYER].car >= 0 ? BTN_JUMP : 0 };
     peds_tick(camera_drone_active() ? &parked : in, DT);
@@ -490,6 +524,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--steer")) { car_mouse_steer = strcmp(v, "keys") != 0; steer_set = true; i++; }
         else if (!strcmp(a, "--view")) { view_pref = !strcmp(v, "auto") ? -1 : view_named(v); render_view = view_pref < 0 ? VIEW_NORMAL : view_pref; i++; }
         else if (!strcmp(a, "--radio")) { radio_load(v); i++; }
+        else if (!strcmp(a, "--home")) { home_path = v; i++; }
+        else if (!strcmp(a, "--home-bridge")) { home_bridge_path = v; i++; }
         else if (!strcmp(a, "--no-hud")) hide_hud = true;
         else if (!strcmp(a, "--weather")) { weather_name = v; i++; }
         else if (!strcmp(a, "--time-scale")) { clock_rate = (float)atof(v); i++; }
@@ -540,6 +576,7 @@ int main(int argc, char **argv)
     assets_load();
     render_init();
     audio_init();
+    if (country_active) home_load();
     world_build(seed);
     if (!real_city_active) {
         if (!real_city_time) {
@@ -551,8 +588,15 @@ int main(int argc, char **argv)
     if (require_city && !real_city_active) { CloseWindow(); return 1; }
     env_set_hour(hours);
     respawn(police_pos);
+    home_init();
     if (country_active) rural_init(seed);
     if (real_city_active || country_active) cars_city_start();
+    Vector3 home_at;
+    float home_yaw;
+    if (home_spawn(&home_at, &home_yaw)) {   // start on the front walk of his own house, facing the door
+        peds[PLAYER].pos = home_at;
+        cam_yaw = peds[PLAYER].yaw = home_yaw;
+    }
     for (int i = 0; i < 40; i++) tick(&(Input){0}); // let traffic and people spread out
     if (start_drone) { camera_drone_set(true); camera_update(&(Input){0}, DT); }
     else hud_msg("F: enter car. F5: fly. Esc: menu and quit.", 5);
@@ -609,9 +653,11 @@ int main(int argc, char **argv)
 
             if (record || want_shot) {
                 laptop_update_screen();
+                home_frame();
                 BeginTextureMode(rt);
                 render_frame(shot_w, shot_h);
                 laptop_draw(shot_w, shot_h);
+                home_draw2d(shot_w, shot_h);
                 debug_draw();
                 if (!hide_hud && !laptop_seated()) hud_draw(shot_w, shot_h);
                 EndTextureMode();
@@ -645,12 +691,14 @@ int main(int argc, char **argv)
         /* raylib's EnableCursor recentres the pointer, so only call it on entering the menu. */
         if (mode == MODE_PAUSE || laptop_seated()) { if (IsCursorHidden()) EnableCursor(); }
         else if (!IsCursorHidden()) DisableCursor();
-        if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
+        if (IsKeyPressed(KEY_F11)) fullscreen_toggle();
 
         laptop_update_screen();
+        home_frame();
         BeginDrawing();
         render_frame(GetScreenWidth(), GetScreenHeight());
         laptop_draw(GetScreenWidth(), GetScreenHeight());
+        home_draw2d(GetScreenWidth(), GetScreenHeight());
         debug_draw();
         if ((!hide_hud && !laptop_seated()) || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
         EndDrawing();

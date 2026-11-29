@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 from pathlib import Path
 import queue
 import subprocess
@@ -10,6 +11,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+import home_config
 from city_library import ROOT, PRESETS, ATTRIBUTION, download, game_command, library_path, radio_stations, saved_cities, search
 
 
@@ -173,11 +175,25 @@ class CityPicker:
         hours = {"Day · 12:00": 12, "Dusk · 17:30": 17.5, "Night · 22:00": 22}[self.time.get()]
         self.cache.mkdir(parents=True, exist_ok=True)
         self.log = (self.cache / "game.log").open("w")
+        home = None
+        if city.get("country"):
+            try:   # the player's own house, from ~/.config/outonparole (never from the repository)
+                importlib.reload(home_config)   # the picker stays open between games: pick up a changed compiler
+                house = home_config.compile_to(self.cache / "home.txt")
+                for warning in house.warnings:
+                    self.log.write(f"home config: {warning}\n")
+                home = self.cache / "home.txt"
+            except FileNotFoundError:
+                home = None
+            except (home_config.ConfigError, ValueError, KeyError, OSError) as error:
+                self.log.write(f"home config: {error}\n")
+                self.status.set(f"Your home config has a problem, so the stock farmhouse is used: {error}")
+                home = None
         try:
             rate = 0 if self.clock.get() == "Frozen" else float(self.clock.get().rstrip("x"))
             self.game = subprocess.Popen(game_command(self.binary, city, hours, self.weather.get().lower(), rate,
                                                      self.explore.get() == "Drone", self.view.get().lower(), self.driving.get().lower(),
-                                                     city.get("radio"), self.steer.get().lower()),
+                                                     city.get("radio"), self.steer.get().lower(), home),
                                          cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT)
         except OSError as error:
             self.log.close()

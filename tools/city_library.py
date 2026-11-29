@@ -216,10 +216,13 @@ def radio_stations(city: dict, cache: Path) -> Path | None:
 
 
 def game_command(binary: Path, city: dict, hours: float, weather: str = "clear", clock_rate: float = 60,
-                 drone: bool = False, view: str = "auto", driving: str = "easy", radio: Path | None = None, steer: str = "mouse") -> list[str]:
+                 drone: bool = False, view: str = "auto", driving: str = "easy", radio: Path | None = None, steer: str = "mouse",
+                 home: Path | None = None) -> list[str]:
     settings = ["--weather", weather, "--time-scale", str(clock_rate), "--view", view, "--driving", driving, "--steer", steer]
     if radio:
         settings += ["--radio", str(radio)]
+    if home and city.get("country"):
+        settings += ["--home", str(home), "--home-bridge", str(ROOT / "tools" / "home_bridge.py")]
     if drone:
         settings.append("--drone")
     if city.get("country"):

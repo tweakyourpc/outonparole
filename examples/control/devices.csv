@@ -1,0 +1,4 @@
+name,entity
+Living room light,light.living_room
+Kitchen light,
+Porch light,switch.porch

@@ -1,6 +1,7 @@
 #include <math.h>
 #include <string.h>
 #include "ped.h"
+#include "home.h"
 
 Camera3D cam;
 float cam_yaw, cam_pitch = -0.12f;
@@ -196,6 +197,11 @@ void camera_update(const Input *in, float dt)
     /* a scripted drone shot may frame the desk; the laptop camera keeps easing so cutting back is clean */
     if (laptop_camera(&lp, &lt, &lf, dt) && !(drone.on && !drone.follow)) {
         cam.position = lp; cam.target = lt; cam.fovy = lf; cam.up = (Vector3){ 0, 1, 0 }; return;
+    }
+    if (home_camera(&lp, &lt, &lf, dt) && !(drone.on && !drone.follow)) {   // on the sofa, watching the TV
+        float k = 1 - expf(-dt * 6);
+        cam.position = Vector3Lerp(cam.position, lp, k); cam.target = Vector3Lerp(cam.target, lt, k);
+        cam.fovy = Lerp(cam.fovy, lf, k); cam.up = (Vector3){ 0, 1, 0 }; return;
     }
     Ped *p = &peds[PLAYER];
     bool incar = p->used && p->state == PS_IN_CAR && p->car >= 0 && cars[p->car].used;

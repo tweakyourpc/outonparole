@@ -1,0 +1,5 @@
+room,side,count,width,blinds
+Living Room,S,2,4,yes
+Living Room,W,0,,
+Bedroom,E,1,3.5,yes
+Bedroom,N,2,3,no

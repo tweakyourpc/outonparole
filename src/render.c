@@ -229,7 +229,7 @@ static const char *FS_COMMON = GLSL(
         float e = max(abs(c.x - 0.5), abs(c.y - 0.5)) * 2.0;
         return mix(s, 1.0, smoothstep(0.75, 1.0, e));
     }
-    vec3 dyn_lights(vec3 p, vec3 n) {
+    vec3 point_lights(vec3 p, vec3 n) {
         vec3 c = vec3(0.0);
         for (int i = 0; i < uNLights; i++) {
             vec3 d = uLights[i].xyz - p;
@@ -238,6 +238,10 @@ static const char *FS_COMMON = GLSL(
             float a = (1.0 - q) * (1.0 - q);
             c += uLightCol[i] * a * (max(dot(n, normalize(d)), 0.0) * 0.85 + 0.15);
         }
+        return c;
+    }
+    vec3 dyn_lights(vec3 p, vec3 n) {
+        vec3 c = point_lights(p, n);
         if (uNight > 0.01) {
             for (int i = 0; i < uNLamps; i++) {
                 vec3 d = uLamps[i].xyz - p;
@@ -323,7 +327,10 @@ static const char *FS_WORLD = GLSL(
             emis += sky_grad(reflect(-V, N)) * fr * 0.8;
         }
         vec3 col;
-        if ((fl & 64) != 0) {
+        if ((fl & 64) != 0 && vSeed > 50.0) {
+            vec3 lit = point_lights(vPos, N);   // indoors: the street lamps don't reach through the roof
+            col = alb * (amb * mix(0.55, 0.1, uNight) + lit / (1.0 + 0.28 * max(lit.r, max(lit.g, lit.b)))) + emis;
+        } else if ((fl & 64) != 0) {
             col = alb * mix(vec3(0.5, 0.48, 0.46), vec3(0.34, 0.24, 0.14), uNight) * mix(0.7, 1.0, smoothstep(0.0, 2.5, vPos.y));
             col += dyn_lights(vPos, N) * alb * 0.3;
         } else {
@@ -1123,6 +1130,62 @@ static void bind_scene_textures(void)
     glActiveTexture(GL_TEXTURE0);
 }
 
+/* A picture on a quad in the scene (the living-room TV): depth tested, so walls and
+   people in front of it hide it, and the views and the grade apply to it as to the rest. */
+static const char *VS_SCREEN = GLSL(
+    layout(location = 0) in vec3 aPos;
+    layout(location = 1) in vec2 aUV;
+    uniform mat4 uVP;
+    out vec2 vUV;
+    void main() { vUV = aUV; gl_Position = uVP * vec4(aPos, 1.0); });
+
+static const char *FS_SCREEN = GLSL(
+    in vec2 vUV;
+    uniform sampler2D uSrc;
+    uniform float uExpo;
+    out vec4 oCol;
+    void main() { oCol = vec4(pow(texture(uSrc, vUV).rgb, vec3(2.2)) * uExpo, 1.0); });
+
+static Prog pr_screen;
+static GLuint screen_vao, screen_vbo;
+
+void draw_screen(const Vector3 *q, unsigned tex, float gain)
+{
+    if (cur_pass != PASS_MAIN || !tex) return;
+    if (!pr_screen.id) {
+        pr_screen = prog_make(VS_SCREEN, FS_SCREEN);
+        glUniform1i(glGetUniformLocation(pr_screen.id, "uSrc"), 3);
+        cur_prog = pr_screen.id;
+        glGenVertexArrays(1, &screen_vao);
+        glGenBuffers(1, &screen_vbo);
+        glBindVertexArray(screen_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, screen_vbo);
+        glBufferData(GL_ARRAY_BUFFER, 30 * sizeof(float), NULL, GL_DYNAMIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(3 * sizeof(float)));
+    }
+    static const float uv[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };   // TL TR BR BL; row 0 is the top
+    static const int idx[6] = { 0, 1, 2, 0, 2, 3 };
+    float v[30];
+    for (int i = 0; i < 6; i++) {
+        const Vector3 *p = &q[idx[i]];
+        float *o = v + i * 5;
+        o[0] = p->x; o[1] = p->y; o[2] = p->z; o[3] = uv[idx[i]][0]; o[4] = uv[idx[i]][1];
+    }
+    use(&pr_screen);
+    glUniform1f(pr_screen.u[U_EXPO], gain);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(screen_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, screen_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof v, v, GL_DYNAMIC_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
+}
+
 static void post(GLuint out_fbo, const GLint *vp)
 {
     glDisable(GL_DEPTH_TEST);
@@ -1260,6 +1323,7 @@ void render_frame(int w, int h)
         cars_draw(PASS_SHADOW);
         peds_draw(PASS_SHADOW);
         rural_draw(PASS_SHADOW);
+        home_draw(PASS_SHADOW);
         cops_draw(PASS_SHADOW);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1294,6 +1358,7 @@ void render_frame(int w, int h)
     cars_draw(PASS_MAIN);
     peds_draw(PASS_MAIN);
     rural_draw(PASS_MAIN);
+    home_draw(PASS_MAIN);
     pickups_draw(PASS_MAIN);
     cops_draw(PASS_MAIN);
 

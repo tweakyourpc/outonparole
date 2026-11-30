@@ -168,6 +168,14 @@ static void rd_heli(Rd *r)
     heli_mesh[1] = rd_mesh(r);
 }
 
+static void rd_doors(Rd *r)
+{
+    for (int k = 0; k < 2; k++) {
+        car_models[CAR_DELOREAN].hinge[k] = (Vector3){ rdf(r), rdf(r), rdf(r) };
+        car_models[CAR_DELOREAN].door[k] = rd_mesh(r);
+    }
+}
+
 static void rd_clips(Rd *r)
 {
     for (int i = 0; i < A_COUNT; i++) rd_clip(r, &clips[i]);
@@ -299,7 +307,7 @@ static unsigned rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] <<
 void assets_load(void)
 {
     // sections must be read in dependency order: chars (skeleton) before clips
-    static void (*const read[])(Rd *) = { rd_cars, rd_chars, rd_guns, rd_clips, rd_heli };
+    static void (*const read[])(Rd *) = { rd_cars, rd_chars, rd_guns, rd_clips, rd_heli, rd_doors };
     int nsec = rd32(assets_blob), total = 0;
     for (int s = 0; s < nsec; s++) total += rd32(assets_blob + 4 + s * 4);
     unsigned char *raw = MemAlloc(total), *at = raw;

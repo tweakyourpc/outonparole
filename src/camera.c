@@ -194,6 +194,11 @@ void camera_update(const Input *in, float dt)
     if (flight.on) { flight_camera(in, dt); return; }
     Vector3 lp, lt;
     float lf;
+    if (movie_camera(&lp, &lt, &lf)) {      // a cutscene shot
+        cam.position = lp; cam.target = lt; cam.fovy = lf; cam.up = (Vector3){ 0, 1, 0 };
+        cam.projection = CAMERA_PERSPECTIVE;
+        return;
+    }
     /* a scripted drone shot may frame the desk; the laptop camera keeps easing so cutting back is clean */
     if (laptop_camera(&lp, &lt, &lf, dt) && !(drone.on && !drone.follow)) {
         cam.position = lp; cam.target = lt; cam.fovy = lf; cam.up = (Vector3){ 0, 1, 0 }; return;

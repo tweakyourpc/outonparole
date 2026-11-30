@@ -69,6 +69,8 @@ static void free_city(OsmCity *city)
     free(city->buildings);
     free(city->roads);
     free(city->signals);
+    if (city->lots) for (uint32_t i = 0; i < city->lot_count; i++) free(city->lots[i].points);
+    free(city->lots);
     memset(city, 0, sizeof *city);
 }
 
@@ -80,7 +82,7 @@ int osm_city_parse(const void *blob, size_t size, OsmCity *city)
     r.off = 4;
     uint32_t version = ru32(&r);
     ru32(&r);
-    if (version != 1 && version != 2) return 0;
+    if (version < 1 || version > 3) return 0;
 
     city->center_lat = rf64(&r);
     city->center_lon = rf64(&r);
@@ -138,6 +140,20 @@ int osm_city_parse(const void *blob, size_t size, OsmCity *city)
             city->signals[i].x = x;
             city->signals[i].z = z;
             city->signals[i].phase = phase;
+        }
+    }
+    if (version >= 3) {        /* surface parking lots */
+        if (!need(&r, 4)) goto fail;
+        uint32_t n = ru32(&r);
+        if (n > 20000) goto fail;
+        city->lots = calloc(n ? n : 1, sizeof *city->lots);
+        if (!city->lots) goto fail;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!need(&r, 2)) goto fail;
+            city->lot_count = i + 1;
+            city->lots[i].count = ru16(&r);
+            city->lots[i].points = read_points(&r, city->lots[i].count);
+            if (!city->lots[i].points) goto fail;
         }
     }
     if (r.off != size) goto fail;

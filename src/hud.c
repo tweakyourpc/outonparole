@@ -165,6 +165,23 @@ void hud_msg(const char *t, float secs)
     nmsg++;
 }
 
+// cutscene overlay: letterbox bars (bars 0..1 slides them in), a title card, a speaker's line, the skip hint
+void hud_cinema(int w, int h, float bars, const char *title, const char *sub, const char *line)
+{
+    float S = fmaxf(h / 1080.0f, 0.5f);
+    rlDisableBackfaceCulling();
+    rlDisableDepthTest();
+    BeginBlendMode(BLEND_ALPHA);
+    int bar = (int)(h * 0.115f * bars);
+    DrawRectangle(0, 0, w, bar, BLACK);
+    DrawRectangle(0, h - bar, w, bar + 1, BLACK);
+    if (title && *title) text(title, w / 2.0f, h * 0.36f, 76 * S, INK, 1);
+    if (sub && *sub) text(sub, w / 2.0f, h * 0.36f + 92 * S, 38 * S, ACCENT, 1);
+    if (line && *line && bar > 20) text(line, w / 2.0f, h - bar + (bar - 30 * S) * 0.45f, 30 * S, INK, 1);
+    if (bars > 0.9f) text("ENTER  SKIP", w - 28 * S, 18 * S, 16 * S, DIM, 2);
+    EndBlendMode();
+}
+
 void hud_big(const char *t, float secs)
 {
     snprintf(big_t, sizeof big_t, "%s", t);
@@ -832,18 +849,20 @@ static void speedo(int w, int h, float S)
     if (pl->car < 0 || !cars[pl->car].used) return;
     Car *c = &cars[pl->car];
     float M = fmaxf(18, 30 * S), x = w - M, y = h - M;
-    int kmh = (int)(fabsf(car_speed(c)) * 3.6f + 0.5f);
+    bool mph = c->model == CAR_DELOREAN;     // the time machine's speedo is in mph: 88 has to read 88
+    const char *unit = mph ? "MPH" : "KM/H";
+    int speed = (int)(fabsf(car_speed(c)) * (mph ? 2.23694f : 3.6f) + 0.5f);
     char b[16];
-    snprintf(b, sizeof b, "%d", kmh);
+    snprintf(b, sizeof b, "%d", speed);
     float size = 64 * S;
-    text("KM/H", x, y - 22 * S, 14 * S, DIM, 2);
-    text(b, x - text_w("KM/H", 14 * S) - 14 * S, y - size - 2 * S, size, INK, 2);
+    text(unit, x, y - 22 * S, 14 * S, mph && speed >= 88 ? ACCENT : DIM, 2);
+    text(b, x - text_w(unit, 14 * S) - 14 * S, y - size - 2 * S, size, mph && speed >= 80 ? ACCENT : INK, 2);
     float hk = Clamp(c->health / 1000, 0, 1);
     Color col = hk < 0.35f ? (fmodf(game_s * 4, 1) < 0.5f ? DANGER : alpha(DANGER, 0.5f)) : ACCENT;
     bar((Rectangle){ x - 150 * S, y - 12 * S, 150 * S, 6 * S }, hk, col);
     if (c->health < 150) text("ENGINE FIRE", x, y - size - 28 * S, 13 * S, fmodf(game_s * 4, 1) < 0.5f ? DANGER : DIM, 2);
-    char odo[32];
-    if (spyder_odometer(odo, sizeof odo)) text(odo, x, y - size - (c->health < 150 ? 46 : 28) * S, 13 * S, DIM, 2);
+    char odo[48];
+    if (movie_dash(odo, sizeof odo)) text(odo, x, y - size - (c->health < 150 ? 46 : 28) * S, 13 * S, DIM, 2);
 }
 
 // ---- full-screen states

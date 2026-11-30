@@ -132,6 +132,33 @@ California Spyder, without badges: `tools/spyder.py` builds it in Blender from
 the real car's proportions, exports the game mesh, and renders studio shots.
 The unlock is saved in `~/.local/share/outonparole/unlocks.txt`.
 
+## Hill Valley, 1:20 a.m.
+
+Watch *Back to the Future* the same way and the stainless-steel time machine
+waits in Hill Valley. The picker's "Hill Valley · Twin Pines Mall" preset is
+Puente Hills Mall in City of Industry, where the film shot its Twin Pines Mall
+scenes, and any Los Angeles district works too. You start in the mall's south
+lot with the gullwings up, and Doc's van sits behind with its back doors open and
+the ramp down. The doors shut once you're in. The time circuits glow on the
+console and the flux capacitor glows behind the seats. Past 70 mph it charges;
+at 88 the car jumps. You get a flash and two trails of fire on the lot, the clock
+lands at another hour, and the police have lost you. Easy driving still lets this
+one car reach 88.
+
+The first time you find it there, it's a side mission. A letterboxed cutscene
+opens on "Twin Pines Mall, 1:20 A.M." The DeLorean backs down the ramp out of
+Doc's van in a cloud of exhaust, the gullwings lift, and Doc briefs Cash with
+Einstein at his heel. Then a van full of gunmen swings into the lot. Get in,
+outrun them and hit 88. A closing cutscene holds on the fire trails until
+6:00 a.m., and then MISSION PASSED pays $1,210. Enter skips a cutscene. Fail and
+you can try again the next time you pick Hill Valley. Parking lots now keep
+traffic out, and their aisles aren't roads. `tools/delorean.py` and `tools/docvan.py` build both vehicles
+in Blender. The `.blend` keys the doors shut at frame 1 and open at frame 40.
+
+Real cities now draw surface parking lots from OpenStreetMap, with asphalt,
+painted bays and light poles round the edge. Cities saved before this change
+show lots after you download them again.
+
 ## The promo
 
 <a href="https://www.youtube.com/watch?v=WmqnmewPjt8">

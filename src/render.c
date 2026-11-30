@@ -474,6 +474,12 @@ static const char *FS_CAR = GLSL(
             emis = (red ? vec3(1.0, 0.05, 0.03) : vec3(0.1, 0.25, 1.0)) * (on ? mix(14.0, 3.5, uNight) : 0.15);
             alb *= 0.2;
         }
+        else if (m >= 72 && m < 96) {
+            float k = 1.6;
+            if (m >= 84) k = (flags & 8) != 0 ? 3.5 + 2.5 * sin(uTime * 31.0) : 0.45;
+            emis = base * k * (1.0 + uNight);
+            alb = base * 0.3;
+        }
         else if (m >= 48) {
             float lit = max(uNight, (flags & 1) != 0 ? 0.35 : 0.0);
             emis = mix(vec3(1.0, 0.93, 0.78) * 0.35, vec3(0.9, 0.55, 0.26), lit);
@@ -1340,6 +1346,7 @@ void render_frame(int w, int h)
         peds_draw(PASS_SHADOW);
         rural_draw(PASS_SHADOW);
         home_draw(PASS_SHADOW);
+        movie_draw(PASS_SHADOW);
         cops_draw(PASS_SHADOW);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1375,6 +1382,7 @@ void render_frame(int w, int h)
     peds_draw(PASS_MAIN);
     rural_draw(PASS_MAIN);
     home_draw(PASS_MAIN);
+    movie_draw(PASS_MAIN);
     pickups_draw(PASS_MAIN);
     cops_draw(PASS_MAIN);
 

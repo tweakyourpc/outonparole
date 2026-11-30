@@ -31,8 +31,8 @@ typedef struct {
 // ---- assets (tools/pack.py -> build/assets.c, unpacked by pack.c)
 
 enum { CAR_SEDAN, CAR_COMPACT, CAR_HATCH, CAR_MINIVAN, CAR_PICKUP, CAR_SUV, CAR_WAGON, CAR_OFFROAD,
-       CAR_COP, CAR_TAXI, CAR_SPYDER, CAR_TRACTOR, CAR_COMBINE, CAR_MODELS };
-#define CAR_PACKED (CAR_SPYDER + 1) // models in the asset pack; farm machines are built by rural.c
+       CAR_COP, CAR_TAXI, CAR_SPYDER, CAR_DELOREAN, CAR_DOCVAN, CAR_TRACTOR, CAR_COMBINE, CAR_MODELS };
+#define CAR_PACKED (CAR_DOCVAN + 1) // models in the asset pack; farm machines are built by rural.c
 
 typedef struct {
     Mesh body;            // colors.rgb baked albedo, colors.a = CM_* material
@@ -42,6 +42,8 @@ typedef struct {
     Vector3 size;         // bounding box extents (full width, height, length)
     Vector3 seat;         // driver seat, model space
     float mass_kg;
+    Mesh door[2];         // gullwing doors (the time machine only), hinged along z through hinge[k]
+    Vector3 hinge[2];
 } CarModel;
 // model space for cars: origin on the ground under the middle of the wheelbase, +z forward, +x is the car's left
 
@@ -145,7 +147,8 @@ int  country_parking(CountryParking *out, int max);
 
 void world_build(uint32_t seed);
 Vector4 world_limits(void);                     // x min, z min, x max, z max
-bool world_in_chicago(void);                     // the loaded real city lies in Chicago
+bool world_in_box(double s, double n, double w, double e);   // the loaded real city's centre lies in this lat/lon box
+Vector3 world_from_latlon(double lat, double lon);            // a real-city map position in world metres
 Vector3 world_safe_spawn(Vector3 near);
 void cars_city_start(void);
 void world_tick(float dt);                      // traffic lights
@@ -371,14 +374,29 @@ void audio_render(float *out, int frames); // stereo interleaved, 44100 Hz; used
 void hud_draw(int w, int h);
 void hud_msg(const char *text, float secs);
 
-// ---- the '61 spyder (spyder.c): watch a certain 1986 movie at home, then joyride its red convertible in Chicago
-bool spyder_unlocked(void);
-void spyder_unlock(void);                                    // saves to the data dir and tells the player
-void spyder_watch(float dt, const char *title, bool watching);   // home TV, every tick
-bool spyder_here(void);                                      // unlocked and this city is Chicago
-void spyder_parked(int car);                                 // the start car is the spyder
-void spyder_tick(float dt);
-bool spyder_odometer(char *out, int n);                      // the player is driving it: odometer text
+// ---- movie cars (moviecars.c): watch the film on the home TV, then find its car waiting in the film's city.
+// The '61 Spyder in Chicago (odometer runs backwards in reverse), the time machine in Hill Valley (88 mph).
+bool movie_car_unlock(const char *key);                      // "spyder", "delorean": saves and tells the player
+void movie_watch(float dt, const char *title, bool watching);  // home TV, every tick
+int movie_start_model(void);                                 // the start car for this city, or -1
+void movie_parked(int car);                                  // that start car was spawned
+void movie_tick(float dt);
+bool movie_dash(char *out, int n);                           // a line under the speedometer while driving one
+int movie_car_flags(const Car *c);                           // extra draw flags: 8 while the time circuits charge
+float movie_door(const Car *c);                              // 0 shut .. 1 gullwings up
+void movie_time_jump(void);                                  // script cue "timejump"
+bool movie_start_spot(Vector3 *at, float *yaw);              // a film location to start at (the Twin Pines lot)
+int car_park(int model, Vector3 p, float yaw);               // spawn a parked car if the spot is clear, else -1
+void car_script(int ci, bool on);                            // a cutscene drives it: no physics or collisions
+void car_place(int ci, Vector3 ground, float yaw);           // put a car's wheels on this point, facing yaw
+void car_pursuer(int ci, bool on);                           // a mission chaser: straight at its target, never despawned as traffic
+bool movie_cutscene(void);                                   // a cutscene is playing: the player's input is ignored
+void movie_cutscene_skip(void);
+bool movie_camera(Vector3 *pos, Vector3 *target, float *fovy);
+void movie_draw(int pass);
+void movie_draw2d(int w, int h);
+void hud_cinema(int w, int h, float bars, const char *title, const char *sub, const char *line);
+void home_dog_draw(Vector3 p, float yaw, Color col, float scale, float wag);   // a pet dog anywhere (Einstein)
 void hud_big(const char *text, float secs);  // centre screen, e.g. on death
 
 // ---- main.c

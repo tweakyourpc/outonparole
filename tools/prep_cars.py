@@ -19,7 +19,7 @@ NAMES = ARGS or ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'w
 SCALE = 1.06
 BODY_TRIS, GLASS_TRIS, OPTIC_TRIS = 1850, 110, 140
 # the spyder is an open car the player sits in and looks at up close: keep its whole game mesh (tools/spyder.py)
-TRIS = {'spyder': (9000, 200, 440)}
+TRIS = {'spyder': (9000, 200, 440), 'delorean': (9000, 600, 600), 'docvan': (3000, 200, 200)}
 
 
 def to_model(p):
@@ -80,7 +80,9 @@ def build_car(name):
     wheels = [o for o in obs if o.name.startswith('Wheel') and not o.data.materials[0].name.startswith('Body')]
     parts = {}
     bt, gt, ot = TRIS.get(name, (BODY_TRIS, GLASS_TRIS, OPTIC_TRIS))
-    for key, ob, tgt in (('body', body, bt), ('glass', glass, gt), ('optic', optic, ot)):
+    lit = [(k, o, 3000) for k, m in (('glow', 'Glow'), ('charge', 'Charge'), ('doorl', 'DoorL'), ('doorr', 'DoorR'))   # tools/delorean.py
+           for o in obs if o.data.materials[0].name.startswith(m)]
+    for key, ob, tgt in [('body', body, bt), ('glass', glass, gt), ('optic', optic, ot)] + lit:
         pos, tris, uv = part(ob)
         p0, t0, inv = bl.weld(pos, tris)
         wt = inv[tris]

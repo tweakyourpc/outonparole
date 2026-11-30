@@ -21,10 +21,14 @@ PAL = dict(paint=(0.70, 0.04, 0.04), chrome=(0.80, 0.80, 0.82), trim=(0.045, 0.0
            liner=(0.025, 0.025, 0.03), leather=(0.66, 0.47, 0.30), carpet=(0.30, 0.22, 0.15), dash=(0.07, 0.07, 0.075),
            wood=(0.50, 0.28, 0.12), canvas=(0.06, 0.06, 0.065), plate=(0.96, 0.96, 0.95), head=(0.96, 0.95, 0.90),
            tail=(0.80, 0.05, 0.04), amber=(0.95, 0.55, 0.08), glass=(0.10, 0.14, 0.18), tyre=(0.05, 0.05, 0.05),
-           ink=(0.06, 0.09, 0.30))
+           ink=(0.06, 0.09, 0.30), steel=(0.66, 0.67, 0.69), cabin=(0.10, 0.10, 0.11), seat=(0.28, 0.28, 0.30),
+           ink_red=(0.72, 0.06, 0.06), led_r=(1.0, 0.12, 0.06), led_g=(0.20, 1.0, 0.25), led_a=(1.0, 0.62, 0.05),
+           flux=(1.0, 0.92, 0.55), coil=(0.30, 0.75, 1.0), reactor=(0.80, 0.80, 0.76), hazard=(0.95, 0.78, 0.05),
+           van=(0.93, 0.93, 0.91))
 KEYS = list(PAL)
 ROWS = (len(KEYS) + 3) // 4
-ROLE = {'glass': 'Glass', 'head': 'Optics', 'tail': 'Optics', 'amber': 'Optics'}
+ROLE = {'glass': 'Glass', 'head': 'Optics', 'tail': 'Optics', 'amber': 'Optics',
+        'led_r': 'Glow', 'led_g': 'Glow', 'led_a': 'Glow', 'flux': 'Charge', 'coil': 'Charge'}
 
 LOOK = {  # principled settings for the beauty renders (linear colours)
     'paint': dict(c=(0.50, 0.008, 0.006), r=0.30, coat=1.0),
@@ -37,6 +41,12 @@ LOOK = {  # principled settings for the beauty renders (linear colours)
     'tail': dict(c=(0.55, 0.0, 0.0), r=0.12, t=0.6), 'amber': dict(c=(0.95, 0.35, 0.02), r=0.12, t=0.6),
     'glass': dict(c=(0.9, 0.95, 0.95), r=0.0, t=1.0), 'tyre': dict(c=(0.025, 0.025, 0.025), r=0.85),
     'face': dict(c=(0.85, 0.84, 0.78), r=0.4), 'lens': dict(c=(1, 1, 1), r=0.0, t=1.0),
+    'steel': dict(c=(0.58, 0.58, 0.60), m=1.0, r=0.40, aniso=0.8), 'cabin': dict(c=(0.03, 0.03, 0.032), r=0.7),
+    'seat': dict(c=(0.09, 0.09, 0.095), r=0.55), 'ink_red': dict(c=(0.5, 0.02, 0.02), r=0.3),
+    'led_r': dict(c=(1.0, 0.05, 0.02), r=0.3, e=18), 'led_g': dict(c=(0.1, 1.0, 0.15), r=0.3, e=14),
+    'led_a': dict(c=(1.0, 0.5, 0.02), r=0.3, e=14), 'flux': dict(c=(1.0, 0.9, 0.55), r=0.2, e=30),
+    'coil': dict(c=(0.2, 0.6, 1.0), r=0.2, e=6), 'reactor': dict(c=(0.7, 0.7, 0.68), m=1.0, r=0.25),
+    'hazard': dict(c=(0.85, 0.6, 0.02), r=0.4), 'van': dict(c=(0.80, 0.80, 0.78), r=0.35, coat=0.4), 'darkglass': dict(c=(0.02, 0.02, 0.025), r=0.05, m=0.3),
 }
 
 # ---------------------------------------------------------------- proportions
@@ -137,6 +147,11 @@ class Kit:
                 b.inputs['Coat Roughness'].default_value = 0.03
             if 't' in lk:
                 b.inputs['Transmission Weight'].default_value = lk['t']
+            if 'e' in lk:
+                b.inputs['Emission Color'].default_value = (*lk['c'], 1)
+                b.inputs['Emission Strength'].default_value = lk['e']
+            if 'aniso' in lk and 'Anisotropic' in b.inputs:
+                b.inputs['Anisotropic'].default_value = lk['aniso']
             m.diffuse_color = (*lk['c'], 1)
             self.mats[k] = m
 
@@ -696,7 +711,7 @@ def uv_of(key):
 def export_game(wheels, path):
     im = palette_image()
     rmats = {}
-    for name in ('Body', 'Glass', 'Optics', 'Tyre'):
+    for name in ('Body', 'Glass', 'Optics', 'Glow', 'Charge', 'DoorL', 'DoorR', 'Tyre'):
         m = bpy.data.materials.new(name)
         m.use_nodes = True
         nt = m.node_tree
@@ -706,7 +721,7 @@ def export_game(wheels, path):
         tx.interpolation = 'Closest'
         nt.links.new(tx.outputs['Color'], bsdf.inputs['Base Color'])
         rmats[name] = m
-    roles = {r: bmesh.new() for r in ('Body', 'Glass', 'Optics')}
+    roles = {r: bmesh.new() for r in ('Body', 'Glass', 'Optics', 'Glow', 'Charge', 'DoorL', 'DoorR')}
     klay = {r: b.faces.layers.int.new('key') for r, b in roles.items()}
     for ob in list(bpy.data.objects):
         if ob.type != 'MESH' or not ob.get('game') or ob.name.startswith('Wheel'):
@@ -718,8 +733,8 @@ def export_game(wheels, path):
         vmaps = {r: {} for r in roles}
         for f in src.faces:
             key = ob.material_slots[f.material_index].material.name if ob.material_slots else 'paint'
-            key = key if key in PAL else {'face': 'head', 'lens': 'glass'}.get(key, 'trim')
-            r = ROLE.get(key, 'Body')
+            key = key if key in PAL else {'face': 'head', 'lens': 'glass', 'darkglass': 'glass'}.get(key, 'trim')
+            r = ob.get('role') or ROLE.get(key, 'Body')
             dst, vm = roles[r], vmaps[r]
             vs = []
             for v in f.verts:
@@ -735,6 +750,9 @@ def export_game(wheels, path):
     out = []
     for r, b in roles.items():
         kl = klay[r]
+        if not b.faces:
+            b.free()
+            continue
         b.normal_update()
         # prep_cars welds by position and colours per vertex: split every colour seam and sink each side a
         # different hair so the weld keeps them apart
@@ -775,7 +793,7 @@ def export_game(wheels, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True)
     tri = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
-    print('spyder game', {o.name: tri(o) for o in out[:3]}, '->', path)
+    print(os.path.basename(path), {o.name: tri(o) for o in out if not o.name.startswith('Wheel')}, '->', path)
 
 
 # ---------------------------------------------------------------- beauty renders
@@ -791,7 +809,8 @@ VIEWS = {
 }
 
 
-def render(out_dir, views, samples):
+def render(out_dir, views, samples, view_defs=None, prefix='spyder'):
+    view_defs = view_defs or VIEWS
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
     try:
@@ -821,58 +840,60 @@ def render(out_dir, views, samples):
             break
         except TypeError:
             continue
-    world = bpy.data.worlds.new('w')
-    sc.world = world
-    world.use_nodes = True
-    nt = world.node_tree
-    bg = nt.nodes['Background']
-    try:
-        grad = nt.nodes.new('ShaderNodeTexSky')
-        grad.sun_elevation = math.radians(38)
-        grad.sun_rotation = math.radians(200)
-        grad.sun_intensity = 0.35
-        nt.links.new(grad.outputs['Color'], bg.inputs['Color'])
-        bg.inputs['Strength'].default_value = 0.12
-    except Exception as e:
-        print('sky:', e)
-        bg.inputs['Color'].default_value = (0.55, 0.6, 0.68, 1)
-        bg.inputs['Strength'].default_value = 0.6
-    bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
-    fl = bpy.context.active_object
-    m = bpy.data.materials.new('floor')
-    m.use_nodes = True
-    b = m.node_tree.nodes['Principled BSDF']
-    b.inputs['Base Color'].default_value = (0.16, 0.16, 0.17, 1)
-    b.inputs['Roughness'].default_value = 0.55
-    fl.data.materials.append(m)
-    for loc, size, power, rot in (((1.0, -2.5, 5.5), 6.0, 700, (math.radians(25), 0, math.radians(20))),
-                                  ((-4.0, 3.0, 3.5), 5.0, 260, (math.radians(-40), math.radians(-40), 0)),
-                                  ((5.0, 3.5, 2.0), 3.0, 160, (math.radians(-60), math.radians(50), 0))):
-        ld = bpy.data.lights.new('area', 'AREA')
-        ld.size = size
-        ld.energy = power
-        lo = bpy.data.objects.new('area', ld)
-        lo.location = loc
-        lo.rotation_euler = rot
-        sc.collection.objects.link(lo)
-        tr = lo.constraints.new('TRACK_TO')
-        tgt = bpy.data.objects.new('tgt', None)
-        tgt.location = (0, 0, 0.5)
-        sc.collection.objects.link(tgt)
-        tr.target = tgt
-        tr.track_axis = 'TRACK_NEGATIVE_Z'
-        tr.up_axis = 'UP_Y'
-    cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
-    sc.collection.objects.link(cam)
-    sc.camera = cam
+    if 'cam' not in bpy.data.objects:     # stage once per scene: world, floor, lights, camera
+        world = bpy.data.worlds.new('w')
+        sc.world = world
+        world.use_nodes = True
+        nt = world.node_tree
+        bg = nt.nodes['Background']
+        try:
+            grad = nt.nodes.new('ShaderNodeTexSky')
+            grad.sun_elevation = math.radians(38)
+            grad.sun_rotation = math.radians(200)
+            grad.sun_intensity = 0.35
+            nt.links.new(grad.outputs['Color'], bg.inputs['Color'])
+            bg.inputs['Strength'].default_value = 0.12
+        except Exception as e:
+            print('sky:', e)
+            bg.inputs['Color'].default_value = (0.55, 0.6, 0.68, 1)
+            bg.inputs['Strength'].default_value = 0.6
+        bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
+        fl = bpy.context.active_object
+        m = bpy.data.materials.new('floor')
+        m.use_nodes = True
+        b = m.node_tree.nodes['Principled BSDF']
+        b.inputs['Base Color'].default_value = (0.16, 0.16, 0.17, 1)
+        b.inputs['Roughness'].default_value = 0.55
+        fl.data.materials.append(m)
+        for loc, size, power, rot in (((1.0, -2.5, 5.5), 6.0, 700, (math.radians(25), 0, math.radians(20))),
+                                      ((-4.0, 3.0, 3.5), 5.0, 260, (math.radians(-40), math.radians(-40), 0)),
+                                      ((5.0, 3.5, 2.0), 3.0, 160, (math.radians(-60), math.radians(50), 0))):
+            ld = bpy.data.lights.new('area', 'AREA')
+            ld.size = size
+            ld.energy = power
+            lo = bpy.data.objects.new('area', ld)
+            lo.location = loc
+            lo.rotation_euler = rot
+            sc.collection.objects.link(lo)
+            tr = lo.constraints.new('TRACK_TO')
+            tgt = bpy.data.objects.new('tgt', None)
+            tgt.location = (0, 0, 0.5)
+            sc.collection.objects.link(tgt)
+            tr.target = tgt
+            tr.track_axis = 'TRACK_NEGATIVE_Z'
+            tr.up_axis = 'UP_Y'
+        cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+        sc.collection.objects.link(cam)
+        sc.camera = cam
+    cam = bpy.data.objects['cam']
     os.makedirs(out_dir, exist_ok=True)
     for name in views:
-        loc, tgt, lens = VIEWS[name]
+        loc, tgt, lens = view_defs[name]
         cam.location = loc
         d = Vector(tgt) - Vector(loc)
         cam.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
         cam.data.lens = lens
-        sc.render.filepath = os.path.join(out_dir, f'spyder_{name}.png')
+        sc.render.filepath = os.path.join(out_dir, f'{prefix}_{name}.png')
         bpy.ops.render.render(write_still=True)
         print('rendered', sc.render.filepath)
 
@@ -918,4 +939,5 @@ def _q(q):
     return q
 
 
-main()
+if __name__ == '__main__':
+    main()

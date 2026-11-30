@@ -1227,7 +1227,7 @@ void home_tick(const Input *in0, float dt)
     bool in_room = false;
     for (int i = 0; i < ndevs; i++)
         if (devs[i].kind == DK_TV && room_at((Vector3){ pl->pos.x, 1, pl->pos.z }) == devs[i].room) in_room = true;
-    spyder_watch(dt, now_playing, in_room && tv_active() && !tv_paused());
+    movie_watch(dt, now_playing, in_room && tv_active() && !tv_paused());
 }
 
 // ---------------------------------------------------------------- drawing
@@ -1463,6 +1463,16 @@ void home_draw(int pass)
                      (Vector3){ c.x + r.x * hw, y0, c.z + r.z * hw }, (Vector3){ c.x - r.x * hw, y0, c.z - r.z * hw },
                      (Vector4){ 0.05f * k, 0.16f * k, 0.22f * k, 1 });
     }
+}
+
+void home_dog_draw(Vector3 p, float yaw, Color col, float scale, float wag)
+{
+    if (!meshes) build_meshes();
+    Matrix M = MatrixMultiply(MatrixMultiply(MatrixScale(scale, scale, scale), MatrixRotateY(yaw)), MatrixTranslate(p.x, p.y, p.z));
+    draw_mesh(dog_mesh[0], M, col, MAT_PROP);
+    Matrix T = MatrixMultiply(MatrixMultiply(MatrixRotateX(-0.55f), MatrixRotateY(PI + sinf(game_s * 9.0f) * wag)),
+                              MatrixTranslate(0, 0.62f, -0.37f));
+    draw_mesh(dog_tail, MatrixMultiply(T, M), col, MAT_PROP);
 }
 
 void home_draw2d(int w, int h)

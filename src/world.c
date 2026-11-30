@@ -3851,11 +3851,10 @@ Vector3 world_safe_spawn(Vector3 near)
     return result;
 }
 
-bool world_in_chicago(void)
+bool world_in_box(double s, double n, double w, double e)
 {
     if (country_active || !real_city_active) return false;
-    return osm_city.center_lat > 41.60 && osm_city.center_lat < 42.08 &&
-           osm_city.center_lon > -87.97 && osm_city.center_lon < -87.50;
+    return osm_city.center_lat > s && osm_city.center_lat < n && osm_city.center_lon > w && osm_city.center_lon < e;
 }
 
 const char *world_city_label(void)
@@ -3952,6 +3951,88 @@ static void build_osm_ground_and_roads(void)
             }
         }
     }
+}
+
+// surface parking lots: asphalt in 2 m scanline strips, double rows of 5.5 m bays either side of 7 m aisles laid along
+// the lot's longest edge, and tall lights round the edge
+static bool lot_inside(const OsmLot *L, float x, float z)
+{
+    bool in = false;
+    for (int i = 0, j = L->count - 1; i < L->count; j = i++) {
+        OsmPoint a = L->points[i], b = L->points[j];
+        if ((a.z > z) != (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) in = !in;
+    }
+    return in;
+}
+
+static int cmp_float(const void *a, const void *b) { float d = *(const float *)a - *(const float *)b; return (d > 0) - (d < 0); }
+
+static void build_osm_lots(void)
+{
+    Mat lot = M(L_ASPHALT, 0xc4c4c4), paint = mf(M(L_DASH, 0xf2f2ee), 0, 1);
+    for (uint32_t i = 0; i < osm_city.lot_count; i++) {
+        const OsmLot *L = &osm_city.lots[i];
+        if (L->count < 3) continue;
+        float zmin = 1e9f, zmax = -1e9f, best = 0;
+        Vector2 d = { 1, 0 };
+        for (int k = 0; k < L->count; k++) {
+            OsmPoint a = L->points[k], b = L->points[(k + 1) % L->count];
+            zmin = fminf(zmin, a.z); zmax = fmaxf(zmax, a.z);
+            float len = hypotf(b.x - a.x, b.z - a.z);
+            if (len > best) { best = len; d = (Vector2){ (b.x - a.x) / len, (b.z - a.z) / len }; }
+        }
+        for (float z0 = zmin; z0 < zmax; z0 += 2.0f) {
+            float z1 = fminf(z0 + 2.0f, zmax), zc = (z0 + z1) * 0.5f, xs[64];
+            int nx = 0;
+            for (int k = 0; k < L->count && nx < 64; k++) {
+                OsmPoint a = L->points[k], b = L->points[(k + 1) % L->count];
+                if ((a.z > zc) != (b.z > zc)) xs[nx++] = a.x + (b.x - a.x) * (zc - a.z) / (b.z - a.z);
+            }
+            qsort(xs, nx, sizeof *xs, cmp_float);
+            for (int k = 0; k + 1 < nx; k += 2) hq(GEO_GROUND, xs[k], z0, xs[k + 1], z1, 0.007f, lot);
+        }
+        Vector2 n = { -d.y, d.x };
+        float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+        for (int k = 0; k < L->count; k++) {
+            float u = L->points[k].x * d.x + L->points[k].z * d.y, v = L->points[k].x * n.x + L->points[k].z * n.y;
+            u0 = fminf(u0, u); u1 = fmaxf(u1, u); v0 = fminf(v0, v); v1 = fmaxf(v1, v);
+        }
+        for (float v = v0 + 1.0f; v + 5.5f < v1; v += 18.0f) {
+            for (int row = 0; row < 2; row++) {
+                float va = v + row * 12.5f, vb = va + 5.5f;
+                if (vb > v1 - 0.5f) break;
+                for (float u = u0 + 1.5f; u < u1 - 1.5f; u += 2.7f) {
+                    Vector3 a = V3(u * d.x + va * n.x, 0.010f, u * d.y + va * n.y);
+                    Vector3 b = V3(u * d.x + vb * n.x, 0.010f, u * d.y + vb * n.y);
+                    if (!lot_inside(L, a.x, a.z) || !lot_inside(L, b.x, b.z)) continue;
+                    quadv(GEO_GROUND, V3(a.x - d.x * 0.06f, 0.010f, a.z - d.y * 0.06f), Vector3Subtract(b, a),
+                          V3(d.x * 0.12f, 0, d.y * 0.12f), 0, 0, 1, 1, paint);
+                }
+            }
+        }
+        // light poles round the edge, 2 m in, every ~40 m: the middle stays clear for a run at 88 mph
+        for (int k = 0; k < L->count; k++) {
+            OsmPoint a = L->points[k], b = L->points[(k + 1) % L->count];
+            float len = hypotf(b.x - a.x, b.z - a.z);
+            if (len < 8) continue;
+            float ex = (b.x - a.x) / len, ez = (b.z - a.z) / len;
+            for (float t = 4; t < len - 4; t += 40) {
+                float x = a.x + ex * t - ez * 2, z = a.z + ez * t + ex * 2;
+                if (!lot_inside(L, x, z)) { x = a.x + ex * t + ez * 2; z = a.z + ez * t - ex * 2; }
+                if (!lot_inside(L, x, z)) continue;
+                bool nearby = false;
+                for (int l = 0; l < nlamp; l++)
+                    if (hypotf(lamp_pos[l].x - x, lamp_pos[l].z - z) < 24) { nearby = true; break; }
+                if (!nearby) street_lamp(x, z, 1, 0);
+            }
+        }
+    }
+}
+
+Vector3 world_from_latlon(double lat, double lon)
+{
+    return (Vector3){ (float)((lon - osm_city.center_lon) * osm_city.lon_to_m), 0,
+                      (float)((lat - osm_city.center_lat) * osm_city.lat_to_m) };
 }
 
 static void build_osm_buildings(void)
@@ -4421,6 +4502,7 @@ static void build_osm_city(void)
     M_ASPHALT = M(L_ASPHALT, 0xffffff);
     M_SIDEWALK = M(L_SIDEWALK, 0xffffff);
     build_osm_ground_and_roads();
+    build_osm_lots();
     build_osm_buildings();
     build_osm_signals();
     build_osm_street_signs();

@@ -20,7 +20,8 @@ import urllib.parse
 import urllib.request
 
 MAGIC = b"OPC1"
-VERSION = 2
+VERSION = 3          # v3: surface parking lots after the signals
+MAX_LOT_POINTS = 240
 
 # Signal nodes only mark junctions as signalised; the game derives groups from
 # its junction graph. Keep this in sync with OSM_MAX_SIGNALS in src/osm_city.h.
@@ -65,7 +66,7 @@ def parse_args():
 def fetch(bbox, endpoint):
     query = (
         "[out:json][timeout:180];"
-        f'(way["building"]({bbox});way["highway"]({bbox});'
+        f'(way["building"]({bbox});way["highway"]({bbox});way["amenity"="parking"]({bbox});'
         f'node["highway"="traffic_signals"]({bbox}););out geom;'
     )
     req = urllib.request.Request(
@@ -161,6 +162,24 @@ def clip_roads(points, bounds):
     return paths
 
 
+def inside(poly, x, z):
+    hit = False
+    for (ax, az), (bx, bz) in zip(poly, poly[1:] + poly[:1]):
+        if (az > z) != (bz > z) and x < (bx - ax) * (z - az) / (bz - az) + ax:
+            hit = not hit
+    return hit
+
+
+def in_lot(tags, projected, lots):
+    # traffic stays out of parking lots: their aisles, and any service road that runs through one, are not roads
+    if tags.get("highway") != "service":
+        return False
+    if tags.get("service") in ("parking_aisle", "drive-through"):
+        return True
+    x, z = projected[len(projected) // 2]
+    return any(inside(lot, x, z) for lot in lots)
+
+
 def pack(data, args):
     elements = data.get("elements") or []
     south, west, north, east = (float(v) for v in args.bbox.split(","))
@@ -172,8 +191,18 @@ def pack(data, args):
 
     bounds = (*project(south, west, center_lat, center_lon, lat_to_m, lon_to_m),
               *project(north, east, center_lat, center_lon, lat_to_m, lon_to_m))
-    buildings, roads, signals = [], [], []
+    buildings, roads, signals, lots = [], [], [], []
     road_names = []
+    for e in elements:       # lots first: the road pass needs them
+        tags = e.get("tags") or {}
+        pts = geometry(e)
+        if e["type"] != "way" or tags.get("amenity") != "parking" or "building" in tags or len(pts) < 4:
+            continue
+        if tags.get("parking") in ("multi-storey", "underground", "rooftop"):    # garages are buildings
+            continue
+        projected = [project(lat, lon, center_lat, center_lon, lat_to_m, lon_to_m) for lon, lat in pts]
+        if len(projected) <= MAX_LOT_POINTS and any(south <= lat <= north and west <= lon <= east for lon, lat in pts):
+            lots.append(projected[:-1] if projected[0] == projected[-1] else projected)
     for e in elements:
         tags = e.get("tags") or {}
         pts = geometry(e)
@@ -185,13 +214,15 @@ def pack(data, args):
         if len(pts) < 2:
             continue
         projected = [project(lat, lon, center_lat, center_lon, lat_to_m, lon_to_m) for lon, lat in pts]
+        if e["type"] == "way" and tags.get("amenity") == "parking" and "building" not in tags:
+            continue
         if e["type"] == "way" and "building" in tags:
             if len(projected) < 4 or len(projected) > args.max_points:
                 continue
             if not any(south <= lat <= north and west <= lon <= east for lon, lat in pts):
                 continue
             buildings.append((height_of(tags), projected))
-        elif e["type"] == "way" and tags.get("highway") in CAR_ROADS:
+        elif e["type"] == "way" and tags.get("highway") in CAR_ROADS and not in_lot(tags, projected, lots):
             name = unicodedata.normalize("NFKD", tags.get("name:en") or tags.get("name") or "")
             name = name.encode("ascii", "ignore")
             name = bytes(c for c in name if 32 <= c <= 126)[:63]
@@ -216,6 +247,11 @@ def pack(data, args):
         out += struct.pack("<H", len(name)) + name
     for i, (x, z) in enumerate(signals):
         out += struct.pack("<ffBBBB", x, z, i % 32, 0, 0, 0)
+    out += struct.pack("<I", len(lots))
+    for pts in lots:
+        out += struct.pack("<H", len(pts))
+        for x, z in pts:
+            out += struct.pack("<ff", x, z)
     return bytes(out), (center_lat, center_lon, len(buildings), len(roads), len(signals))
 
 

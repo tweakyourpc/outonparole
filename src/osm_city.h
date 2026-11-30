@@ -44,13 +44,19 @@ typedef struct {
 } OsmLane;
 
 typedef struct {
+    OsmPoint *points;   /* a surface parking lot's outline, open (last point != first) */
+    uint16_t count;
+} OsmLot;
+
+typedef struct {
     double center_lat, center_lon;
     double south, west, north, east;
     double lat_to_m, lon_to_m;
     OsmBuilding *buildings;
     OsmRoad *roads;
     OsmSignal *signals;
-    uint32_t building_count, road_count, signal_count;
+    OsmLot *lots;
+    uint32_t building_count, road_count, signal_count, lot_count;
 } OsmCity;
 
 /* Parse an OPC1 blob. The city owns all allocations until osm_city_free. */

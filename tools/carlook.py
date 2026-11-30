@@ -1,7 +1,7 @@
 import numpy as np
 import meshenc
 
-PLAIN, TAIL, HEAD, GLASS, SIREN, PAINT = 0, 32, 64, 128, 192, 255
+PLAIN, TAIL, HEAD, GLOW, CHARGE, GLASS, SIREN, PAINT = 0, 32, 64, 80, 88, 128, 192, 255
 GLASS_RGB = np.array([0.08, 0.13, 0.17])
 LUM = np.array([0.3, 0.59, 0.11])
 
@@ -63,6 +63,12 @@ def load(d, name):
     T = np.concatenate([bt, gt + len(bp), ot + len(bp) + len(gp)])
     C = np.concatenate([bc, np.tile(GLASS_RGB, (len(gp), 1)), oc])
     F = np.concatenate([fm, np.full(len(gt), GLASS), fo])
+    for k, mat in (('glow', GLOW), ('charge', CHARGE)):    # lit panels, and parts that pulse while charging
+        if f'{name}_{k}_p' in d:
+            p, t, c = d[f'{name}_{k}_p'].astype(float), d[f'{name}_{k}_t'], d[f'{name}_{k}_c'].astype(float)
+            T = np.concatenate([T, t + len(P)])
+            P, C = np.concatenate([P, p]), np.concatenate([C, c])
+            F = np.concatenate([F, np.full(len(t), mat)])
     return dict(p=P, t=T, c=C, f=F, ref=ref, glass=gp, body=bp)
 
 

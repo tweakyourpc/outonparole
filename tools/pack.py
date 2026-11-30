@@ -10,7 +10,7 @@ BUILD = os.path.join(here, '..', 'build')
 BLENDER = os.environ.get('BLENDER', '/Applications/Blender.app/Contents/MacOS/Blender')
 CARS = ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
 MASS = dict(sedan=1500, compact=1200, hatchback=1250, minivan=1900, pickup=2000, suv=2000, wagon=1600, offroad=2100,
-            cop=1700, taxi=1600, spyder=1080)
+            cop=1700, taxi=1600, spyder=1080, delorean=1233, docvan=4200)
 CLIP_Q, HIPS_Q = 256, 1000
 
 
@@ -30,6 +30,8 @@ def car_record(name, d, body):
     size = np.ptp(m['p'], axis=0)
     gp = m['glass']
     seat = [0.36 * size[0] / 1.9, 0.42 * m['p'][:, 1].max(), gp[:, 2].max() - 1.1]
+    if name == 'delorean':      # the reactor on the deck is the tallest point; sit by the roof instead
+        seat[1] = 0.42 * gp[:, 1].max()
     return wp, r, size, seat
 
 
@@ -152,10 +154,28 @@ def cars_section():
         b, tris, wt = car_blob(d, kind, kind, base)
         out += b
         info.append((kind, tris, wt))
-    sp = ensure('spyder.npz', 'prep_cars.py', FORCE, ['spyder'])
-    b, tris, wt = car_blob(sp, 'spyder')
-    out += b
-    info.append(('spyder', tris, wt))
+    for one in ('spyder', 'delorean', 'docvan'):      # one-off movie cars, each from its own npz (prep_cars.py -- NAME)
+        sp = ensure(f'{one}.npz', 'prep_cars.py', FORCE, [one])
+        b, tris, wt = car_blob(sp, one)
+        out += b
+        info.append((one, tris, wt))
+    return out, info
+
+
+def doors_section():
+    # the time machine's gullwing doors: per door, its hinge point (model space; the axis runs along z) and its mesh
+    d = ensure('delorean.npz', 'prep_cars.py', FORCE, ['delorean'])
+    ref = carlook.load(d, 'delorean')['ref']
+    out, info = b'', []
+    for k in ('doorl', 'doorr'):
+        p, t, c = d[f'delorean_{k}_p'].astype(float), d[f'delorean_{k}_t'], d[f'delorean_{k}_c'].astype(float)
+        sgn = 1 if p[:, 0].mean() > 0 else -1
+        hinge = [sgn * np.abs(p[:, 0]).min(), p[:, 1].max(), 0.0]
+        pm = carlook.paint_mask(c, ref)
+        f = np.where(pm[t].sum(1) >= 2, carlook.PAINT, carlook.PLAIN)
+        nv, nt, nn, rgb, mat = carlook.build(dict(p=p, t=t, c=c, f=f, ref=ref))
+        out += struct.pack('<3f', *hinge) + carlook.finish(nv, nt, nn, rgb, mat)
+        info.append((k, len(nt)))
     return out, info
 
 
@@ -288,12 +308,13 @@ def main():
     chars, hinfo, clips = chars_section()
     guns, ginfo = guns_section()
     heli, hl = heli_section()
-    secs = [('cars', cars), ('chars', chars), ('guns', guns), ('clips', clips), ('heli', heli)]
+    doors, dinfo = doors_section()
+    secs = [('cars', cars), ('chars', chars), ('guns', guns), ('clips', clips), ('heli', heli), ('doors', doors)]
     blob = struct.pack('<I', len(secs)) + b''.join(struct.pack('<I', len(r)) for _, r in secs)
     blob += lz(b''.join(r for _, r in secs))
     print(f'raw {sum(len(r) for _, r in secs)} packed {len(blob)}')
     print('cars', [(n, t, w) for n, t, w in cinfo])
-    print('chars', hinfo, 'guns', ginfo, 'heli', hl)
+    print('chars', hinfo, 'guns', ginfo, 'heli', hl, 'doors', dinfo)
     open(os.path.join(BUILD, 'assets.c'), 'w').write(c_array(blob))
 
 

@@ -35,7 +35,7 @@ static const Tune tune[CAR_MODELS] = {
     [CAR_SEDAN] = { 52, 5.2f, 1.10f }, [CAR_COMPACT] = { 42, 4.4f, 1.10f }, [CAR_HATCH] = { 45, 4.8f, 1.10f },
     [CAR_MINIVAN] = { 38, 3.6f, 1.00f }, [CAR_PICKUP] = { 41, 4.0f, 1.00f }, [CAR_SUV] = { 44, 4.2f, 1.05f },
     [CAR_WAGON] = { 48, 4.6f, 1.10f }, [CAR_OFFROAD] = { 40, 4.0f, 1.05f }, [CAR_COP] = { 58, 6.0f, 1.15f },
-    [CAR_TAXI] = { 47, 4.8f, 1.10f }, [CAR_SPYDER] = { 63, 6.4f, 1.12f }, [CAR_TRACTOR] = { 12, 2.6f, 1.25f }, [CAR_COMBINE] = { 8, 1.6f, 1.20f },
+    [CAR_TAXI] = { 47, 4.8f, 1.10f }, [CAR_SPYDER] = { 63, 6.4f, 1.12f }, [CAR_DELOREAN] = { 52, 5.2f, 1.06f }, [CAR_DOCVAN] = { 34, 2.8f, 0.95f }, [CAR_TRACTOR] = { 12, 2.6f, 1.25f }, [CAR_COMBINE] = { 8, 1.6f, 1.20f },
 };
 
 static const float gear_frac[5] = { 0.22f, 0.40f, 0.58f, 0.78f, 1.02f };
@@ -61,6 +61,8 @@ typedef struct {
     uint64_t drive_tick, tgt_tick;
     bool test_ctl;
     float nomove_s;
+    bool scripted;               // a cutscene places it (car_place): no physics, no collisions
+    bool pursuer;                // a mission drives it with car_drive_to, straight at its target, never by lanes
 } Ex;
 
 static Ex ex[MAX_CARS];
@@ -415,7 +417,8 @@ static void step_car(int ci, float dt)
     if (x->water || c->ai == AI_WRECK) thr = brk = 0;
     float power = c->health < 150 ? 0.5f : c->health < 400 ? 0.8f : 1;
     if (player && car_easy_driving) {
-        thr *= 0.72f * clampf((22 - vlong_body) / 4, 0, 1);
+        float cap = c->model == CAR_DELOREAN ? 42 : 22;     // the time machine has to reach 88 mph even here
+        thr *= 0.72f * clampf((cap - vlong_body) / 4, 0, 1);
         if (vlong_body < -5) brk = 0;
     }
     bool reverse = false;
@@ -1291,7 +1294,7 @@ void car_drive_to(int ci, Vector3 target, float speed_ms, bool reckless)
         Vector3 d = Vector3Normalize(V(to.x, 0, to.z));
         direct = !world_ray(o, d, dist, &h);
     }
-    if (dist < 14) direct = true;
+    if (dist < 14 || x->pursuer) direct = true;
 
     // wedged on a corner or a prop: whatever the lane logic thinks, back out
     if (fabsf(v) < 0.6f && speed_ms > 3 && dist > 8) x->nomove_s += DT;
@@ -1430,6 +1433,35 @@ static bool spot_free(Vector3 p, float yaw, int model, float clear)
     return true;
 }
 
+void car_script(int ci, bool on)
+{
+    if (ci < 0 || ci >= MAX_CARS || !cars[ci].used) return;
+    ex[ci].scripted = on;
+    cars[ci].vel = cars[ci].angvel = V(0, 0, 0);
+    if (!on) wake(ci);
+}
+
+void car_pursuer(int ci, bool on)
+{
+    if (ci >= 0 && ci < MAX_CARS && cars[ci].used) ex[ci].pursuer = on;
+}
+
+void car_place(int ci, Vector3 ground, float yaw)
+{
+    if (ci < 0 || ci >= MAX_CARS || !cars[ci].used) return;
+    Car *c = &cars[ci];
+    c->rot = QuaternionFromAxisAngle(V(0, 1, 0), yaw);
+    c->pos = Vector3Add(ground, qrot(c->rot, V(0, com_y(c), 0)));
+    c->vel = c->angvel = V(0, 0, 0);
+    for (int w = 0; w < 4; w++) c->wheel_comp[w] = 0;
+}
+
+int car_park(int model, Vector3 p, float yaw)
+{
+    if (!spot_free(p, yaw, model, 0.3f)) return -1;
+    return car_spawn(model, p, yaw, AI_PARKED);
+}
+
 static int count_ai(int kind)
 {
     int n = 0;
@@ -1445,7 +1477,7 @@ void cars_city_start(void)
     int best = -1;
     float distance = 1e9f;
     Vector3 start = {0}, pos = {0}, dir = {0};
-    int model = country_active ? CAR_PICKUP : spyder_here() ? CAR_SPYDER : CAR_COMPACT;
+    int model = country_active ? CAR_PICKUP : movie_start_model() >= 0 ? movie_start_model() : CAR_COMPACT;
     for (int i = 0; i < nlanes; i++) {
         Lane *l = &lanes[i];
         if (l->len < 24 || !l->nnext) continue;
@@ -1473,10 +1505,26 @@ void cars_city_start(void)
         if (world_push(&p, 0.4f, 1.8f)) continue;
         best = i; distance = d; start = at; pos = p; dir = f;
     }
+    Vector3 spot;
+    float syaw;
+    if (!country_active && movie_start_spot(&spot, &syaw)) {     // a film location: start there, not on a road
+        int ci = car_park(model, spot, syaw);
+        if (ci >= 0) {
+            Vector3 f = V(sinf(syaw), 0, cosf(syaw)), right = V(-f.z, 0, f.x);
+            Vector3 p = Vector3Add(spot, Vector3Add(Vector3Scale(right, 3.0f), Vector3Scale(f, -0.8f)));
+            world_push(&p, 0.4f, 1.8f);
+            movie_parked(ci);
+            peds[PLAYER].pos = p;
+            peds[PLAYER].yaw = cam_yaw = syaw;
+            police_pos = p;
+            fprintf(stderr, "city start: car %d at the film location %.1f %.1f\n", ci, spot.x, spot.z);
+            return;
+        }
+    }
     if (best < 0) { fprintf(stderr, "city start: no clear car-sized road found\n"); return; }
     int ci = car_spawn(model, start, atan2f(dir.x, dir.z), AI_PARKED);
     if (ci < 0) return;
-    if (model == CAR_SPYDER) spyder_parked(ci);
+    if (model == CAR_SPYDER || model == CAR_DELOREAN) movie_parked(ci);
     peds[PLAYER].pos = pos;
     peds[PLAYER].yaw = cam_yaw = atan2f(dir.x, dir.z);
     police_pos = pos;
@@ -1679,6 +1727,7 @@ static void control(int ci, float dt)
 #endif
     if (c->driver == PLAYER) { x->no_rev = false; return; }   // parked cars keep no_rev set: S never reversed
     if (x->test_ctl) return;
+    if (x->pursuer) { if (x->drive_tick + 2 < ticks) { c->throttle = 0; c->brake = 0.5f; } return; }
     if (ai_ours && x->drive_tick + 1 >= ticks && x->drive_tick != 0) { return; } // someone else is driving it
     if (c->ai == AI_FLEE && c->driver >= 0) {
         if (!x->flee_init) { x->flee_init = true; if (c->ai_timer <= 0) c->ai_timer = 25; }
@@ -1798,6 +1847,7 @@ void cars_tick(float dt)
         if (c->driver >= 0 && x->asleep) wake(i);
         if (x->crash_cd > 0) x->crash_cd -= dt;
         if (x->trip_cd > 0) x->trip_cd -= dt;
+        if (x->scripted) { c->vel = c->angvel = V(0, 0, 0); continue; }
         control(i, dt);
         lights_flags(c);
         if (c->ai == AI_PARKED && c->driver < 0 && x->asleep) {
@@ -1821,7 +1871,7 @@ void cars_tick(float dt)
     for (int i = 0; i < MAX_CARS; i++) {
         Car *c = &cars[i];
         if (!c->used) continue;
-        if (ex[i].asleep && c->ai == AI_PARKED && c->driver < 0) {
+        if (ex[i].scripted || (ex[i].asleep && c->ai == AI_PARKED && c->driver < 0)) {
             // sleeping cars still collide with awake ones, handled in the pair loop
         } else {
 #ifdef CAR_TEST
@@ -1842,6 +1892,7 @@ void cars_tick(float dt)
             if (!cars[j].used) continue;
             if (fabsf(cars[i].pos.x - cars[j].pos.x) > 6 || fabsf(cars[i].pos.z - cars[j].pos.z) > 6) continue;
             if (ex[i].asleep && ex[j].asleep) continue;
+            if (ex[i].scripted || ex[j].scripted) continue;
             car_vs_car(i, j);
         }
     }
@@ -1932,6 +1983,7 @@ void cars_draw(int pass)
         if (c->brake > 0.1f && car_speed(c) > -0.5f && c->ai != AI_WRECK) flags |= 2;
         if (c->throttle < 0.05f && c->brake > 0.05f && car_speed(c) < 0.6f) flags |= 2;
         if (c->siren) flags |= 4;
+        flags |= movie_car_flags(c);
         Color tint = c->paint;
         if (c->model == CAR_COP || c->model == CAR_TAXI) tint = c->ai == AI_WRECK ? (Color){ 40, 38, 36, 255 } : WHITE;
         tint.a = (unsigned char)flags;
@@ -1940,6 +1992,15 @@ void cars_draw(int pass)
         if (getenv("CAR_SKIP") && i == atoi(getenv("CAR_SKIP"))) continue;
         if (getenv("CAR_ONLY") && i != atoi(getenv("CAR_ONLY"))) continue;
         if (!getenv("CAR_NOBODY")) draw_mesh(m->body, M, tint, MAT_CAR);
+        if (m->door[0].vertexCount) {
+            float a = movie_door(c) * 72.0f * DEG2RAD;
+            for (int k = 0; k < 2; k++) {
+                Vector3 h = m->hinge[k];
+                Matrix D = MatrixMultiply(MatrixMultiply(MatrixTranslate(-h.x, -h.y, -h.z), MatrixRotateZ(h.x > 0 ? a : -a)),
+                                          MatrixTranslate(h.x, h.y, h.z));
+                draw_mesh(m->door[k], MatrixMultiply(D, M), tint, MAT_CAR);
+            }
+        }
         Color wt = c->ai == AI_WRECK ? (Color){ 60, 60, 60, 255 } : WHITE;
         wt.a = 0;
         for (int w = 0; w < 4; w++) {
@@ -1948,6 +2009,7 @@ void cars_draw(int pass)
             if (w < 2) steer = -ex[i].steer_s * lock_of(c, fabsf(car_speed(c)));
             /* tractors have small front wheels, combines small rear ones */
             float ws = (c->model == CAR_TRACTOR && w < 2) ? 0.56f : (c->model == CAR_COMBINE && w >= 2) ? 0.7f : 1;
+            if (c->model == CAR_DELOREAN) ws = w < 2 ? 0.94f : 1.05f;   // 14 in fronts, 15 in rears
             Matrix spin = MatrixMultiply(MatrixScale(ws, ws, ws), MatrixRotateX(left ? c->wheel_spin[w] : -c->wheel_spin[w]));
             Matrix yaw = MatrixRotateY(steer + (left ? 0 : PI));
             Matrix t = MatrixTranslate(m->wheel_pos[w].x, m->wheel_r * ws + c->wheel_comp[w], m->wheel_pos[w].z);

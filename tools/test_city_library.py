@@ -44,7 +44,7 @@ class CityLibraryTests(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
         blob = Path(first["path"]).read_bytes()
         self.assertEqual(blob[:4], b"OPC1")
-        self.assertEqual(int.from_bytes(blob[4:8], "little"), 2)
+        self.assertEqual(int.from_bytes(blob[4:8], "little"), 3)
         self.assertTrue(any(c["name"] == city["name"] for c in library.saved_cities(self.cache)))
         command = library.game_command(Path("/tmp/game"), first, 12)
         self.assertIn("--require-city", command)

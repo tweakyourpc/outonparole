@@ -25,6 +25,8 @@ PRESETS = [
     {"name": "London · The City", "latitude": 51.5155, "longitude": -0.0840, "timezone": "Europe/London"},
     {"name": "Paris · Louvre", "latitude": 48.8635, "longitude": 2.3380, "timezone": "Europe/Paris"},
     {"name": "Chicago · The Loop", "latitude": 41.8806, "longitude": -87.6298, "timezone": "America/Chicago"},
+    # Puente Hills Mall, City of Industry: the film's Twin Pines Mall; the district is centred on its south lot
+    {"name": "Hill Valley · Twin Pines Mall", "latitude": 33.9918, "longitude": -117.9280, "timezone": "America/Los_Angeles"},
     {"name": "Tokyo · Shinjuku", "latitude": 35.6925, "longitude": 139.7045, "timezone": "Asia/Tokyo"},
 ]
 ATTRIBUTION = "© OpenStreetMap contributors · ODbL. City search: Open-Meteo / GeoNames."
@@ -126,7 +128,8 @@ def download(city: dict, cache: Path, progress=lambda message: None) -> dict:
     lat, lon = location(city["latitude"], city["longitude"])
     bounds = district_bounds(lat, lon)
     bbox = ",".join(f"{v:.7f}" for v in bounds)
-    query = f'[out:json][timeout:50];(way["building"]({bbox});way["highway"]({bbox});node["highway"="traffic_signals"]({bbox}););out geom;'
+    query = (f'[out:json][timeout:50];(way["building"]({bbox});way["highway"]({bbox});way["amenity"="parking"]({bbox});'
+             f'node["highway"="traffic_signals"]({bbox}););out geom;')
     errors = []
     for endpoint in OVERPASS:
         progress("Downloading streets and footprints… this can take a minute.")

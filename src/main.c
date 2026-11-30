@@ -190,7 +190,8 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "view")) render_view = view_pref = !strcmp(c->arg, "auto") ? -1 : view_named(c->arg);
         else if (!strcmp(c->cmd, "sober")) buzz_pass(c->x);
         else if (!strcmp(c->cmd, "home")) home_script(c->rest);
-        else if (!strcmp(c->cmd, "unlock") && !strcmp(c->arg, "spyder")) spyder_unlock();
+        else if (!strcmp(c->cmd, "unlock")) movie_car_unlock(c->arg);
+        else if (!strcmp(c->cmd, "timejump")) movie_time_jump();
         else if (!strcmp(c->cmd, "fullscreen")) fullscreen_toggle();
         else if (!strcmp(c->cmd, "drink")) buzz_take(!strcmp(c->arg, "whiskey") ? DOSE_WHISKEY : !strcmp(c->arg, "joint") ? DOSE_JOINT :
                                                      !strcmp(c->arg, "edible") ? DOSE_EDIBLE : DOSE_BEER);
@@ -375,7 +376,11 @@ static void tick(const Input *in)
     tornado_tick(DT);
     if (!camera_drone_active()) {
         buzz_tick(in, DT);
-        spyder_tick(DT);
+        movie_tick(DT);
+        if (movie_cutscene()) {        // a cutscene: ENTER skips it, nothing else reaches the game
+            if (controls.hit & BTN_ENTER) movie_cutscene_skip();
+            controls = (Input){ 0 };
+        }
         if (counter_open) {   // the counter takes ENTER and NEXT/PREV
             controls.hit &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
             controls.held &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
@@ -663,7 +668,8 @@ int main(int argc, char **argv)
                 laptop_draw(shot_w, shot_h);
                 home_draw2d(shot_w, shot_h);
                 debug_draw();
-                if (!hide_hud && !laptop_seated()) hud_draw(shot_w, shot_h);
+                if (movie_cutscene()) movie_draw2d(shot_w, shot_h);
+                else if (!hide_hud && !laptop_seated()) hud_draw(shot_w, shot_h);
                 EndTextureMode();
                 if (record) rec_frame(&rec, rt.texture.id);
                 if (want_shot) { save_shot(rt); want_shot = false; }
@@ -704,7 +710,8 @@ int main(int argc, char **argv)
         laptop_draw(GetScreenWidth(), GetScreenHeight());
         home_draw2d(GetScreenWidth(), GetScreenHeight());
         debug_draw();
-        if ((!hide_hud && !laptop_seated()) || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
+        if (movie_cutscene() && mode != MODE_PAUSE) movie_draw2d(GetScreenWidth(), GetScreenHeight());
+        else if ((!hide_hud && !laptop_seated()) || mode == MODE_PAUSE) hud_draw(GetScreenWidth(), GetScreenHeight());
         EndDrawing();
         if (!live_ready) { fprintf(stderr, "ready: interactive frame\n"); live_ready = true; }
     }

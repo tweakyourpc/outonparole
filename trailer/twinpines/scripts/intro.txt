@@ -1,0 +1,3 @@
+# the Twin Pines intro cutscene, untouched
+0.0 timescale 0
+23.0 end

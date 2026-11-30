@@ -484,7 +484,7 @@ static void tp_start(int ci, int van)
     tp.nshots = 0;
     Vector3 van_rear = at(tp.van_c, 3.4f, 0, 1.0f);
     shot(0.0f, 4.6f, at(tp.S, 16, -30, 11), at(tp.S, 6, -26, 8), at(tp.van_c, 0, 0, 1), at(tp.van_c, 2, 0, 1), 46);
-    shot(4.6f, 10.4f, at(tp.S, 3.5f, 6.5f, 0.9f), at(tp.S, 1.0f, 7.0f, 1.1f), van_rear, at(tp.S, -1, 0, 0.7f), 50);
+    shot(4.6f, 10.4f, at(tp.S, 3.5f, -6.5f, 0.9f), at(tp.S, 1.0f, -7.0f, 1.1f), van_rear, at(tp.S, -1, 0, 0.7f), 50);
     shot(10.4f, 17.6f, at(tp.S, -6.5f, 6.0f, 1.7f), at(tp.S, -4.5f, 5.0f, 1.6f), at(tp.S, 0, 1.6f, 0.9f), at(tp.S, 0, 1.8f, 1.0f), 48);
     shot(17.6f, 20.2f, at(tp.S, -1.0f, -7.5f, 1.8f), at(tp.S, -1.5f, -7.5f, 1.8f), at(tp.S, -60, -14, 1), at(tp.S, -40, -12, 1), 40);
     shot(20.2f, 21.8f, at(tp.S, 4.5f, 4.0f, 1.5f), at(tp.S, 4.0f, 3.6f, 1.5f), at(tp.S, 0, 1.5f, 1.2f), at(tp.S, 0, 1.5f, 1.2f), 52);
@@ -610,7 +610,9 @@ static void thugs_chase(float dt)
     if (v->driver < 0) return;
     Ped *pl = &peds[PLAYER];
     Vector3 prey = pl->car >= 0 && cars[pl->car].used ? cars[pl->car].pos : pl->pos;
+    bool on_foot = !(pl->car >= 0 && cars[pl->car].used);
     car_drive_to(tp.thug, prey, tp.state == TP_INTRO ? 13 : 30, true);
+    if (on_foot && Vector3Distance(v->pos, prey) < 22) { v->throttle = 0; v->brake = 1; }   // pull up and shoot
     // the passenger leans out with a submachine gun
     tp.shoot_cd -= dt;
     float d = Vector3Distance(v->pos, prey);
@@ -682,7 +684,8 @@ static void tp_tick(float dt)
         fflush(stdout);
         return;
     }
-    // board, then the chase
+    // board, then the chase. The time machine is the star: it can be dented, never wrecked
+    if (cars[car].health < 450) cars[car].health = 450;
     if (peds[PLAYER].state == PS_DEAD) { tp_fail("Cash didn't make it."); return; }
     if (tp.state == TP_BOARD && driving_it()) {
         tp.state = TP_CHASE;

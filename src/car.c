@@ -35,7 +35,7 @@ static const Tune tune[CAR_MODELS] = {
     [CAR_SEDAN] = { 52, 5.2f, 1.10f }, [CAR_COMPACT] = { 42, 4.4f, 1.10f }, [CAR_HATCH] = { 45, 4.8f, 1.10f },
     [CAR_MINIVAN] = { 38, 3.6f, 1.00f }, [CAR_PICKUP] = { 41, 4.0f, 1.00f }, [CAR_SUV] = { 44, 4.2f, 1.05f },
     [CAR_WAGON] = { 48, 4.6f, 1.10f }, [CAR_OFFROAD] = { 40, 4.0f, 1.05f }, [CAR_COP] = { 58, 6.0f, 1.15f },
-    [CAR_TAXI] = { 47, 4.8f, 1.10f }, [CAR_SPYDER] = { 63, 6.4f, 1.12f }, [CAR_DELOREAN] = { 52, 5.2f, 1.06f }, [CAR_DOCVAN] = { 34, 2.8f, 0.95f }, [CAR_TRACTOR] = { 12, 2.6f, 1.25f }, [CAR_COMBINE] = { 8, 1.6f, 1.20f },
+    [CAR_TAXI] = { 47, 4.8f, 1.10f }, [CAR_SPYDER] = { 63, 6.4f, 1.12f }, [CAR_DELOREAN] = { 52, 7.4f, 1.06f }, [CAR_DOCVAN] = { 34, 2.8f, 0.95f }, [CAR_TRACTOR] = { 12, 2.6f, 1.25f }, [CAR_COMBINE] = { 8, 1.6f, 1.20f },
 };
 
 static const float gear_frac[5] = { 0.22f, 0.40f, 0.58f, 0.78f, 1.02f };

@@ -150,8 +150,10 @@ void tv_seek(float delta_s)
     float pos = tv_position() + delta_s;
     if (pos < 0) pos = 0;
     bool was_paused = paused;
+    char url[512];
+    snprintf(url, sizeof url, "%s", tv_url);                    // survive tv_stop()/tv_play resetting tv_url
     tv_stop();
-    if (!tv_play(tv_url, pos)) return;
+    if (!tv_play(url, pos)) return;
     if (was_paused) tv_pause(true);
 }
 
@@ -159,8 +161,10 @@ static bool stop_registered;
 
 bool tv_play(const char *url, float start_s)
 {
+    char urlbuf[512];
+    snprintf(urlbuf, sizeof urlbuf, "%s", url ? url : "");   // copy first: caller may pass our own tv_url
     tv_stop();
-    snprintf(tv_url, sizeof tv_url, "%s", url ? url : "");
+    snprintf(tv_url, sizeof tv_url, "%s", urlbuf);
     paused = false;
     if (!stop_registered) { atexit(tv_stop); stop_registered = true; }
     int vp[2], ap[2];
@@ -181,7 +185,7 @@ bool tv_play(const char *url, float start_s)
         int null = open("/dev/null", O_RDWR);
         if (null >= 0) { dup2(null, 0); dup2(null, 2); }
         for (int fd = 4; fd < 64; fd++) close(fd);
-        execlp("ffmpeg", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-re", "-ss", ss, "-i", url,
+        execlp("ffmpeg", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-re", "-ss", ss, "-i", urlbuf,
                "-map", "0:v:0?", "-vf", scale, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:3",
                "-map", "0:a:0?", "-ac", "2", "-ar", "44100", "-f", "s16le", "pipe:1", (char *)NULL);
         _exit(127);

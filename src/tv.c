@@ -49,7 +49,8 @@ static int16_t ring[RING * 2];
 static atomic_uint ring_w, ring_r;
 static atomic_bool v_done, a_done;
 static pthread_t v_thread, a_thread;
-static bool running, buffering;
+static bool running, buffering, paused;
+static char tv_url[512];
 static pid_t child = -1;
 static int v_fd = -1, a_fd = -1;
 static float start_at, gain;
@@ -109,7 +110,7 @@ void tv_stop(void)
     running = false;
     pid_t c = child;
     child = -1;
-    if (c > 0) { kill(c, SIGTERM); kill(c, SIGKILL); }   // writer dies -> pipes close; can't block shutdown
+    if (c > 0) { kill(c, SIGCONT); kill(c, SIGTERM); kill(c, SIGKILL); }   // writer dies -> pipes close; can't block shutdown
     /* Unblock any read() in a reader thread, join, then close (no close-while-reading), then reap.
        Nothing here may block the game on a slow or dead stream. */
     int vf = v_fd, af = a_fd;
@@ -122,6 +123,7 @@ void tv_stop(void)
     v_fd = -1;
     a_fd = -1;
     if (c > 0) { int st; while (waitpid(c, &st, 0) < 0 && errno == EINTR) {} }
+    paused = false;
     atomic_store(&ring_w, 0);
     atomic_store(&ring_r, 0);
     atomic_store(&written, 0);
@@ -129,11 +131,37 @@ void tv_stop(void)
     shown = -1;
 }
 
+/* pause/resume without tearing down the stream: stop the writer, freeze picture+sound */
+bool tv_paused(void) { return paused; }
+
+void tv_pause(bool on)
+{
+    if (!running || paused == on) return;
+    paused = on;
+    if (child > 0) kill(child, on ? SIGSTOP : SIGCONT);
+}
+
+void tv_toggle_pause(void) { tv_pause(!paused); }
+
+/* fast-forward (+) / rewind (-): re-open the same stream at the new offset */
+void tv_seek(float delta_s)
+{
+    if (!running || !tv_url[0]) return;
+    float pos = tv_position() + delta_s;
+    if (pos < 0) pos = 0;
+    bool was_paused = paused;
+    tv_stop();
+    if (!tv_play(tv_url, pos)) return;
+    if (was_paused) tv_pause(true);
+}
+
 static bool stop_registered;
 
 bool tv_play(const char *url, float start_s)
 {
     tv_stop();
+    snprintf(tv_url, sizeof tv_url, "%s", url ? url : "");
+    paused = false;
     if (!stop_registered) { atexit(tv_stop); stop_registered = true; }
     int vp[2], ap[2];
     if (pipe(vp) != 0) return false;
@@ -197,7 +225,7 @@ unsigned tv_texture(void) { return shown >= 0 ? tex.id : 0; }
 
 void tv_update(void)
 {
-    if (!running) return;
+    if (!running || paused) return;
     unsigned w = atomic_load(&written);
     if (!w) return;
     double now = GetTime();
@@ -227,6 +255,7 @@ void tv_update(void)
 
 void tv_mix(float *dry, int frames_n)
 {
+    if (paused) return;
     if (!running && gain < 0.001f) return;
     unsigned w = atomic_load_explicit(&ring_w, memory_order_acquire);
     unsigned r = atomic_load_explicit(&ring_r, memory_order_relaxed);

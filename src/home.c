@@ -471,7 +471,7 @@ static void handle(char *line)
 
 enum { PN_NONE, PN_ROOM, PN_LINK, PN_TANK, PN_TV, PN_MEDIA, PN_RESUME, PN_PHONE };
 enum { ACT_NONE, ACT_DEV, ACT_SYNC, ACT_FEED, ACT_LIBRARY, ACT_STOP, ACT_MEDIA, ACT_BACK, ACT_PLAYAT, ACT_RESTART,
-       ACT_STAND, ACT_ROOM };
+       ACT_STAND, ACT_ROOM, ACT_PAUSE, ACT_REW, ACT_FF };
 typedef struct { char label[64], value[40]; int act, arg; } Row;
 #define MAX_ROWS 80
 static Row rows[MAX_ROWS];
@@ -536,6 +536,9 @@ static void build_rows(void)
         row("Jellyfin library", ">", ACT_LIBRARY, 0);
         if (tv_active()) {
             row(now_playing[0] ? now_playing : "Stop", "STOP", ACT_STOP, 0);
+            row(tv_paused() ? "Paused - press to resume" : "Pause", tv_paused() ? "RESUME" : "PAUSE", ACT_PAUSE, 0);
+            row("Rewind 10s", "REW", ACT_REW, 0);
+            row("Fast-forward 10s", "FF", ACT_FF, 0);
             if (now_id[0]) row("Start over", "", ACT_RESTART, 0);
         }
         if (seat >= 0) row("Get up", "", ACT_STAND, 0);
@@ -621,7 +624,10 @@ static void act(Row *r)
         tv_stop();
         now_playing[0] = 0;
         link_send("media stop");
-    } else if (r->act == ACT_RESTART) {
+    } else if (r->act == ACT_PAUSE) { tv_toggle_pause(); }
+      else if (r->act == ACT_REW) { tv_seek(-10); }
+      else if (r->act == ACT_FF) { tv_seek(10); }
+      else if (r->act == ACT_RESTART) {
         link_send("media play %s 0", now_id);
         hud_msg("From the top.", 2);
     } else if (r->act == ACT_STAND) {
@@ -1499,7 +1505,11 @@ bool home_script(const char *line)
         float s = 0;
         sscanf(rest, "%99s %f", path, &s);
         tv_device_on(true);
-        if (!strcmp(path, "off")) tv_stop();
+        if (!strcmp(path, "off") || !strcmp(path, "stop")) tv_stop();
+        else if (!strcmp(path, "pause")) tv_pause(true);
+        else if (!strcmp(path, "resume")) tv_pause(false);
+        else if (!strcmp(path, "toggle")) tv_toggle_pause();
+        else if (!strcmp(path, "seek")) tv_seek(s);
         else if (strcmp(path, "on")) tv_play(path, s);
     } else if (!strcmp(cmd, "link")) {       // pretend the bridge said this line
         char buf[120];

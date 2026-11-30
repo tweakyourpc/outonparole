@@ -190,6 +190,7 @@ static bool script_step(Input *in)
         else if (!strcmp(c->cmd, "view")) render_view = view_pref = !strcmp(c->arg, "auto") ? -1 : view_named(c->arg);
         else if (!strcmp(c->cmd, "sober")) buzz_pass(c->x);
         else if (!strcmp(c->cmd, "home")) home_script(c->rest);
+        else if (!strcmp(c->cmd, "unlock") && !strcmp(c->arg, "spyder")) spyder_unlock();
         else if (!strcmp(c->cmd, "fullscreen")) fullscreen_toggle();
         else if (!strcmp(c->cmd, "drink")) buzz_take(!strcmp(c->arg, "whiskey") ? DOSE_WHISKEY : !strcmp(c->arg, "joint") ? DOSE_JOINT :
                                                      !strcmp(c->arg, "edible") ? DOSE_EDIBLE : DOSE_BEER);
@@ -374,6 +375,7 @@ static void tick(const Input *in)
     tornado_tick(DT);
     if (!camera_drone_active()) {
         buzz_tick(in, DT);
+        spyder_tick(DT);
         if (counter_open) {   // the counter takes ENTER and NEXT/PREV
             controls.hit &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);
             controls.held &= ~(BTN_ENTER | BTN_NEXT | BTN_PREV);

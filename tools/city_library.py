@@ -24,6 +24,7 @@ PRESETS = [
     {"name": "Manhattan · Midtown", "latitude": 40.7521, "longitude": -73.9825, "timezone": "America/New_York"},
     {"name": "London · The City", "latitude": 51.5155, "longitude": -0.0840, "timezone": "Europe/London"},
     {"name": "Paris · Louvre", "latitude": 48.8635, "longitude": 2.3380, "timezone": "Europe/Paris"},
+    {"name": "Chicago · The Loop", "latitude": 41.8806, "longitude": -87.6298, "timezone": "America/Chicago"},
     {"name": "Tokyo · Shinjuku", "latitude": 35.6925, "longitude": 139.7045, "timezone": "Asia/Tokyo"},
 ]
 ATTRIBUTION = "© OpenStreetMap contributors · ODbL. City search: Open-Meteo / GeoNames."

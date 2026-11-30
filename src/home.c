@@ -1224,6 +1224,10 @@ void home_tick(const Input *in0, float dt)
         g *= Clamp(1.4f - dd / 14.0f, 0, 1);
     }
     tv_gain = laptop_seated() ? g * 0.4f : g;
+    bool in_room = false;
+    for (int i = 0; i < ndevs; i++)
+        if (devs[i].kind == DK_TV && room_at((Vector3){ pl->pos.x, 1, pl->pos.z }) == devs[i].room) in_room = true;
+    spyder_watch(dt, now_playing, in_room && tv_active() && !tv_paused());
 }
 
 // ---------------------------------------------------------------- drawing

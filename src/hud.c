@@ -842,6 +842,8 @@ static void speedo(int w, int h, float S)
     Color col = hk < 0.35f ? (fmodf(game_s * 4, 1) < 0.5f ? DANGER : alpha(DANGER, 0.5f)) : ACCENT;
     bar((Rectangle){ x - 150 * S, y - 12 * S, 150 * S, 6 * S }, hk, col);
     if (c->health < 150) text("ENGINE FIRE", x, y - size - 28 * S, 13 * S, fmodf(game_s * 4, 1) < 0.5f ? DANGER : DIM, 2);
+    char odo[32];
+    if (spyder_odometer(odo, sizeof odo)) text(odo, x, y - size - (c->health < 150 ? 46 : 28) * S, 13 * S, DIM, 2);
 }
 
 // ---- full-screen states

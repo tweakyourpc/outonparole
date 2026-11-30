@@ -10,15 +10,16 @@ BUILD = os.path.join(here, '..', 'build')
 BLENDER = os.environ.get('BLENDER', '/Applications/Blender.app/Contents/MacOS/Blender')
 CARS = ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
 MASS = dict(sedan=1500, compact=1200, hatchback=1250, minivan=1900, pickup=2000, suv=2000, wagon=1600, offroad=2100,
-            cop=1700, taxi=1600)
+            cop=1700, taxi=1600, spyder=1080)
 CLIP_Q, HIPS_Q = 256, 1000
 
 
-def ensure(npz, script, force):
+def ensure(npz, script, force, args=()):
     path = os.path.join(BUILD, npz)
     stale = os.path.exists(path) and os.path.getmtime(path) < os.path.getmtime(os.path.join(here, script))
     if force or stale or not os.path.exists(path):
-        subprocess.run([BLENDER, '-b', '--python', os.path.join(here, script)], check=True, stdout=subprocess.DEVNULL)
+        extra = ['--', *args] if args else []
+        subprocess.run([BLENDER, '-b', '--python', os.path.join(here, script), *extra], check=True, stdout=subprocess.DEVNULL)
     return np.load(path)
 
 
@@ -32,7 +33,75 @@ def car_record(name, d, body):
     return wp, r, size, seat
 
 
+def wire_wheel(d, name):
+    # the spyder's 15 in wire wheels: black tyre, polished rim lip, a dark well behind 48 crossed spokes, and a
+    # chrome hub with a three-eared knock-off. axle along x, outer face +x, centred on the axle
+    r, w = d[f'{name}_wr']
+    hw = w / 2
+    tyre_p, rim_p = [], []
+    parts = []
+
+    def lathe(prof, seg, rgb):
+        v, t = [], []
+        for rr, x in prof:
+            v += [(x, rr * np.sin(2 * np.pi * s / seg), rr * np.cos(2 * np.pi * s / seg)) for s in range(seg)]
+        for k in range(len(prof) - 1):
+            a, b = k * seg, (k + 1) * seg
+            for s in range(seg):
+                s2 = (s + 1) % seg
+                t += [[a + s, b + s, b + s2], [a + s, b + s2, a + s2]]
+        parts.append((np.array(v), np.array(t), rgb))
+
+    def spoke(p0, p1, rad, rgb):
+        p0, p1 = np.array(p0), np.array(p1)
+        d_ = p1 - p0
+        d_ /= np.linalg.norm(d_)
+        a = np.cross(d_, [1.0, 0, 0])
+        a = a / (np.linalg.norm(a) + 1e-9) * rad
+        b = np.cross(d_, a)
+        b = b / (np.linalg.norm(b) + 1e-9) * rad
+        v = [p0 + a, p0 + b - a * 0.5, p0 - b - a * 0.5, p1 + a, p1 + b - a * 0.5, p1 - b - a * 0.5]
+        t = [[0, 3, 4], [0, 4, 1], [1, 4, 5], [1, 5, 2], [2, 5, 3], [2, 3, 0]]
+        parts.append((np.array(v), np.array(t), rgb))
+
+    black, chrome, dark, steel = (0.06, 0.06, 0.065), (0.86, 0.86, 0.88), (0.10, 0.10, 0.11), (0.62, 0.63, 0.66)
+    rim = r * 0.57
+    lathe([(rim, -hw * 0.95), (r * 0.66, -hw), (r * 0.94, -hw * 0.92), (r, -hw * 0.55), (r, hw * 0.55),
+           (r * 0.94, hw * 0.92), (r * 0.66, hw), (rim, hw * 0.95)], 20, black)
+    lathe([(rim * 1.04, hw * 0.98), (rim * 0.97, hw * 0.92), (rim * 0.95, hw * 0.4)], 20, chrome)
+    lathe([(rim * 0.95, hw * 0.4), (rim * 0.6, -hw * 0.3), (0.0, -hw * 0.35)], 12, dark)
+    for k in range(48):
+        a = 2 * np.pi * k / 48
+        b = a + (0.35 if k % 2 else -0.35)
+        spoke((hw * (0.55 if k % 2 else 0.1), 0.17 * rim * np.sin(b), 0.17 * rim * np.cos(b)),
+              (hw * 0.4, 0.94 * rim * np.sin(a), 0.94 * rim * np.cos(a)), 0.006, steel)
+    lathe([(0.0, hw * 1.05), (0.06, hw * 1.05), (0.075, hw * 0.75), (0.075, hw * 0.1)], 10, chrome)
+    for k in range(3):
+        a = 2 * np.pi * k / 3
+        spoke((hw * 1.0, 0, 0), (hw * 1.0, 0.11 * np.sin(a), 0.11 * np.cos(a)), 0.014, chrome)
+    P, T, C = [], [], []
+    n = 0
+    for v, t, rgb in parts:
+        P.append(v)
+        T.append(t + n)
+        C += [rgb] * len(t)
+        n += len(v)
+    P, T, C = np.concatenate(P), np.concatenate(T), np.array(C)
+    vol = np.einsum('ij,ij->i', P[T[:, 0]], np.cross(P[T[:, 1]], P[T[:, 2]])).sum()
+    if vol < 0:
+        T = T[:, ::-1]
+    _, key = np.unique(C, axis=0, return_inverse=True)
+    nv, nt, nn, src = meshenc.split(P, T, key.ravel(), 50)
+    rgba = np.zeros((len(nv), 4), np.uint8)
+    fc = np.zeros((len(nv), 3))
+    fc[nt.ravel()] = np.repeat(C, 3, axis=0)
+    rgba[:, :3] = np.round(fc * 255)
+    return meshenc.mesh(nv, nt, nn, rgba), len(nt)
+
+
 def wheel_mesh(d, name):
+    if name == 'spyder':
+        return wire_wheel(d, name)
     p, t = d[f'{name}_wv'].astype(float), d[f'{name}_wt']
     r = d[f'{name}_wr'][0]
     rad = np.hypot(p[:, 1], p[:, 2])
@@ -83,6 +152,10 @@ def cars_section():
         b, tris, wt = car_blob(d, kind, kind, base)
         out += b
         info.append((kind, tris, wt))
+    sp = ensure('spyder.npz', 'prep_cars.py', FORCE, ['spyder'])
+    b, tris, wt = car_blob(sp, 'spyder')
+    out += b
+    info.append(('spyder', tris, wt))
     return out, info
 
 

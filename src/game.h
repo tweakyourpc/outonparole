@@ -31,8 +31,8 @@ typedef struct {
 // ---- assets (tools/pack.py -> build/assets.c, unpacked by pack.c)
 
 enum { CAR_SEDAN, CAR_COMPACT, CAR_HATCH, CAR_MINIVAN, CAR_PICKUP, CAR_SUV, CAR_WAGON, CAR_OFFROAD,
-       CAR_COP, CAR_TAXI, CAR_TRACTOR, CAR_COMBINE, CAR_MODELS };
-#define CAR_PACKED (CAR_TAXI + 1)   // models in the asset pack; farm machines are built by rural.c
+       CAR_COP, CAR_TAXI, CAR_SPYDER, CAR_TRACTOR, CAR_COMBINE, CAR_MODELS };
+#define CAR_PACKED (CAR_SPYDER + 1) // models in the asset pack; farm machines are built by rural.c
 
 typedef struct {
     Mesh body;            // colors.rgb baked albedo, colors.a = CM_* material
@@ -145,6 +145,7 @@ int  country_parking(CountryParking *out, int max);
 
 void world_build(uint32_t seed);
 Vector4 world_limits(void);                     // x min, z min, x max, z max
+bool world_in_chicago(void);                     // the loaded real city lies in Chicago
 Vector3 world_safe_spawn(Vector3 near);
 void cars_city_start(void);
 void world_tick(float dt);                      // traffic lights
@@ -369,6 +370,15 @@ void audio_render(float *out, int frames); // stereo interleaved, 44100 Hz; used
 
 void hud_draw(int w, int h);
 void hud_msg(const char *text, float secs);
+
+// ---- the '61 spyder (spyder.c): watch a certain 1986 movie at home, then joyride its red convertible in Chicago
+bool spyder_unlocked(void);
+void spyder_unlock(void);                                    // saves to the data dir and tells the player
+void spyder_watch(float dt, const char *title, bool watching);   // home TV, every tick
+bool spyder_here(void);                                      // unlocked and this city is Chicago
+void spyder_parked(int car);                                 // the start car is the spyder
+void spyder_tick(float dt);
+bool spyder_odometer(char *out, int n);                      // the player is driving it: odometer text
 void hud_big(const char *text, float secs);  // centre screen, e.g. on death
 
 // ---- main.c

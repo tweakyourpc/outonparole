@@ -71,7 +71,7 @@ static const struct { float vol, send, prio, mind, maxd, cd; } defs[S_COUNT] = {
     [S_V_GUN]       = { 0.95f, 0.25f, 5, 3, 70, 8 },
 };
 
-static const uint8_t cylinders[CAR_MODELS] = { 6, 4, 4, 6, 8, 8, 4, 8, 8, 4, 4, 6 };
+static const uint8_t cylinders[CAR_MODELS] = { 6, 4, 4, 6, 8, 8, 4, 8, 8, 4, 12, 4, 6 };
 
 // ---- private random, never touches the simulation rng
 

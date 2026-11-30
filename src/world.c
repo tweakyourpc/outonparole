@@ -3851,6 +3851,13 @@ Vector3 world_safe_spawn(Vector3 near)
     return result;
 }
 
+bool world_in_chicago(void)
+{
+    if (country_active || !real_city_active) return false;
+    return osm_city.center_lat > 41.60 && osm_city.center_lat < 42.08 &&
+           osm_city.center_lon > -87.97 && osm_city.center_lon < -87.50;
+}
+
 const char *world_city_label(void)
 {
     if (country_active) return "The Countryside";

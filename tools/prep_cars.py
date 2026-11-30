@@ -1,4 +1,5 @@
-# blender -b --python tools/prep_cars.py   ->  build/cars.npz
+# blender -b --python tools/prep_cars.py              ->  build/cars.npz       (the eight traffic cars)
+# blender -b --python tools/prep_cars.py -- spyder    ->  build/spyder.npz     (one-off cars kept out of cars.npz)
 import bpy, bmesh, sys, os
 import numpy as np
 from mathutils import Vector
@@ -8,12 +9,17 @@ sys.path.insert(0, here)
 import bl
 
 # car_<name>.glb files: the original Sketchfab-derived set if present, else raw/cars from prep_kenney_cars.py
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 SRC = os.environ.get('OOP_CARS') or next((d for d in (os.path.expanduser('~/Documents/fsdsim/assets/models'),
     os.path.join(here, '..', 'raw', 'cars')) if os.path.isdir(d)), '')
-OUT = os.path.join(here, '..', 'build', 'cars.npz')
-NAMES = ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
+if ARGS:
+    SRC = os.path.join(here, '..', 'raw', 'cars')
+OUT = os.path.join(here, '..', 'build', f"{'_'.join(ARGS) or 'cars'}.npz")
+NAMES = ARGS or ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
 SCALE = 1.06
 BODY_TRIS, GLASS_TRIS, OPTIC_TRIS = 1850, 110, 140
+# the spyder is an open car the player sits in and looks at up close: keep its whole game mesh (tools/spyder.py)
+TRIS = {'spyder': (9000, 200, 440)}
 
 
 def to_model(p):
@@ -73,7 +79,8 @@ def build_car(name):
     optic = next(o for o in obs if o.data.materials[0].name.startswith('Optics'))
     wheels = [o for o in obs if o.name.startswith('Wheel') and not o.data.materials[0].name.startswith('Body')]
     parts = {}
-    for key, ob, tgt in (('body', body, BODY_TRIS), ('glass', glass, GLASS_TRIS), ('optic', optic, OPTIC_TRIS)):
+    bt, gt, ot = TRIS.get(name, (BODY_TRIS, GLASS_TRIS, OPTIC_TRIS))
+    for key, ob, tgt in (('body', body, bt), ('glass', glass, gt), ('optic', optic, ot)):
         pos, tris, uv = part(ob)
         p0, t0, inv = bl.weld(pos, tris)
         wt = inv[tris]
@@ -175,7 +182,8 @@ def main():
             out[f'{name}_{k}_c'] = d['rgb'].astype(np.float32)
         bodies[name] = parts['body']
         print(name, {k: len(d['tris']) for k, d in parts.items()}, 'wheel r', round(r, 3))
-    extras(out, bodies['sedan'], bodies['wagon'])
+    if 'sedan' in bodies and 'wagon' in bodies:
+        extras(out, bodies['sedan'], bodies['wagon'])
     np.savez_compressed(OUT, **out)
 
 

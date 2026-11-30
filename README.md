@@ -119,6 +119,19 @@ living-room TV plays your Jellyfin library. Your house, keys and devices stay in
 `~/.config/outonparole`, never in the game or this repository. See
 [docs/smart-home.md](docs/smart-home.md).
 
+## A day off in Chicago
+
+Put *Ferris Bueller's Day Off* on the house TV (it has to be in your Jellyfin
+library) and stay in the room with it. After two minutes Cash can't stop thinking
+about the red convertible. From then on, every trip to Chicago starts next to a
+1961 short-wheelbase California spyder with the keys in it. The picker has a
+"Chicago · The Loop" preset, and any Chicago neighbourhood you search works too.
+The car is borrowed, not stolen, so taking it is no crime, and its odometer runs
+backwards in reverse. The car is modelled in code on the 1961 Ferrari 250 GT SWB
+California Spyder, without badges: `tools/spyder.py` builds it in Blender from
+the real car's proportions, exports the game mesh, and renders studio shots.
+The unlock is saved in `~/.local/share/outonparole/unlocks.txt`.
+
 ## The promo
 
 <a href="https://www.youtube.com/watch?v=WmqnmewPjt8">
